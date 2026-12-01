@@ -271,6 +271,7 @@ export const useVaultStore = defineStore('vault', {
         }
       } catch (err: any) {
         this.errorMessage = `Folder picker error: ${err}`;
+        throw err;
       }
     },
 

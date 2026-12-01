@@ -4,6 +4,7 @@ import { useWorkspaceStore } from '../../stores/workspace';
 import { useDeviceStore } from '../../stores/device';
 import { useVaultStore } from '../../stores/vault';
 import { useSettingsStore } from '../../stores/settings';
+import { usePluginsStore } from '../../stores/plugins';
 import type { SidebarPanelId } from '../../types/workspace';
 import FileExplorer from '../FileExplorer.vue';
 import SearchPanel from '../panels/SearchPanel.vue';
@@ -27,6 +28,7 @@ import {
   Calendar,
   Settings as SettingsIcon,
   Trash2,
+  Share2,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -37,6 +39,7 @@ const workspace = useWorkspaceStore();
 const deviceStore = useDeviceStore();
 const vault = useVaultStore();
 const settings = useSettingsStore();
+const plugins = usePluginsStore();
 
 const sidebarState = computed(() => {
   return props.side === 'left' ? workspace.layout.leftSidebar : workspace.layout.rightSidebar;
@@ -84,6 +87,11 @@ function handleOpenTrash() {
 
 function handleOpenCalendar() {
   workspace.showCalendarModal = true;
+  deviceStore.closeDrawers();
+}
+
+function handleOpenGraph() {
+  workspace.showGraphView = true;
   deviceStore.closeDrawers();
 }
 </script>
@@ -169,6 +177,14 @@ function handleOpenCalendar() {
         </button>
 
         <div class="flex items-center gap-1">
+          <button
+            v-if="plugins.isEnabled('graph')"
+            @click="handleOpenGraph"
+            class="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-muted)] active:text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] transition-colors"
+            title="Graph view"
+          >
+            <Share2 class="w-4 h-4" />
+          </button>
           <button
             @click="handleOpenCalendar"
             class="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-muted)] active:text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] transition-colors"

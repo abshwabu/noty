@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { useWorkspaceStore } from '../stores/workspace';
 import { useVaultStore } from '../stores/vault';
 import { getGraphData } from '../services/metadata';
-import type { GraphData, GraphNode as MetaNode, GraphEdge as MetaEdge } from '../types/metadata';
+import type { GraphData, GraphNode as MetaNode } from '../types/metadata';
 import {
   X,
   Search,
@@ -87,9 +87,19 @@ let allNodes: SimNode[] = [];
 let allEdges: SimEdge[] = [];
 let activeSimNodes: SimNode[] = [];
 let activeSimEdges: SimEdge[] = [];
+const nodeCount = ref(0);
+const edgeCount = ref(0);
 let simAlpha = 1.0;
 
 const activeNotePath = computed(() => workspace.activeNotePath || vault.activeFilePath || '');
+
+function resolveAccentColor(): string {
+  if (typeof window === 'undefined') return '#7c3aed';
+  const resolved = getComputedStyle(document.documentElement)
+    .getPropertyValue('--interactive-accent')
+    .trim();
+  return resolved || '#7c3aed';
+}
 
 async function fetchAndInitializeGraph() {
   let rawData: GraphData;
@@ -106,19 +116,10 @@ async function fetchAndInitializeGraph() {
       id: f,
       name: f.replace(/\.md$/, '').split('/').pop() || f,
       path: f,
-      link_count: 1,
-      tags: ['note'],
+      link_count: 0,
+      tags: [],
     }));
-    const generatedEdges: MetaEdge[] = [];
-    if (generatedNodes.length >= 2) {
-      for (let i = 0; i < generatedNodes.length - 1; i++) {
-        generatedEdges.push({
-          source: generatedNodes[i].id,
-          target: generatedNodes[i + 1].id,
-        });
-      }
-    }
-    rawData = { nodes: generatedNodes, edges: generatedEdges };
+    rawData = { nodes: generatedNodes, edges: [] };
   }
 
   buildSimulationGraph(rawData);
@@ -130,7 +131,7 @@ function getNodeColor(tags: string[]): string {
       return group.color;
     }
   }
-  return 'var(--interactive-accent, #7c3aed)';
+  return resolveAccentColor();
 }
 
 function buildSimulationGraph(data: GraphData) {
@@ -243,6 +244,8 @@ function filterActiveGraph() {
   activeSimEdges = allEdges.filter(
     (e) => activeSet.has(e.source.id) && activeSet.has(e.target.id)
   );
+  nodeCount.value = activeSimNodes.length;
+  edgeCount.value = activeSimEdges.length;
 
   simAlpha = 1.0;
 }
@@ -346,15 +349,41 @@ function render() {
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.0;
     } else {
-      ctx.strokeStyle = 'rgba(150, 150, 160, 0.22)';
+      ctx.strokeStyle = 'rgba(150, 150, 160, 0.25)';
       ctx.lineWidth = 1.0;
     }
     ctx.stroke();
+
+    // Directional arrowhead near target node
+    const dx = edge.target.x - edge.source.x;
+    const dy = edge.target.y - edge.source.y;
+    const dist = Math.hypot(dx, dy);
+    const tgtRadius = edge.target.radius * nodeSizeMultiplier.value;
+    if (dist > tgtRadius + 8) {
+      const angle = Math.atan2(dy, dx);
+      const tipX = edge.target.x - Math.cos(angle) * (tgtRadius + 2);
+      const tipY = edge.target.y - Math.sin(angle) * (tgtRadius + 2);
+      const arrowLen = 6;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(
+        tipX - arrowLen * Math.cos(angle - Math.PI / 7),
+        tipY - arrowLen * Math.sin(angle - Math.PI / 7)
+      );
+      ctx.lineTo(
+        tipX - arrowLen * Math.cos(angle + Math.PI / 7),
+        tipY - arrowLen * Math.sin(angle + Math.PI / 7)
+      );
+      ctx.closePath();
+      ctx.fillStyle = isHoverConnected ? '#38bdf8' : 'rgba(150, 150, 160, 0.45)';
+      ctx.fill();
+    }
   }
 
   // 2. Draw Nodes
   for (const node of activeSimNodes) {
     const isHovered = hoveredNode === node;
+    const isActiveNote = !!activeNotePath.value && node.path === activeNotePath.value;
     const isConnected =
       hoveredNode &&
       (hoveredNode === node ||
@@ -366,11 +395,11 @@ function render() {
 
     const radius = node.radius * nodeSizeMultiplier.value;
 
-    // Outer glow for hovered or searched
-    if (isHovered || isConnected) {
+    // Outer glow for hovered, connected, or active note
+    if (isHovered || isConnected || isActiveNote) {
       ctx.beginPath();
       ctx.arc(node.x, node.y, radius + 4, 0, 2 * Math.PI);
-      ctx.fillStyle = 'rgba(124, 58, 237, 0.35)';
+      ctx.fillStyle = isActiveNote && !isHovered ? 'rgba(56, 189, 248, 0.25)' : 'rgba(124, 58, 237, 0.35)';
       ctx.fill();
     }
 
@@ -381,8 +410,8 @@ function render() {
     ctx.fill();
 
     // Node Border
-    ctx.strokeStyle = isHovered ? '#7c3aed' : 'rgba(255, 255, 255, 0.15)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = isHovered ? '#7c3aed' : isActiveNote ? '#38bdf8' : 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = isActiveNote ? 2.0 : 1.2;
     ctx.stroke();
 
     // Label Rendering (Adaptive Level of Detail)
@@ -575,17 +604,38 @@ watch([searchQuery, hideOrphans, isLocalGraph, localDepth], () => {
   filterActiveGraph();
 });
 
+let resizeObserver: ResizeObserver | null = null;
+
+function handleKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    emit('close');
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleKeyDown);
   nextTick(() => {
+    const parent = canvasRef.value?.parentElement;
     if (canvasRef.value) {
-      canvasRef.value.width = canvasRef.value.parentElement?.clientWidth || 900;
-      canvasRef.value.height = canvasRef.value.parentElement?.clientHeight || 600;
+      canvasRef.value.width = parent?.clientWidth || 900;
+      canvasRef.value.height = parent?.clientHeight || 600;
+    }
+    if (parent && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        if (canvasRef.value && parent) {
+          canvasRef.value.width = parent.clientWidth || 900;
+          canvasRef.value.height = parent.clientHeight || 600;
+        }
+      });
+      resizeObserver.observe(parent);
     }
     fetchAndInitializeGraph();
   });
 });
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeyDown);
+  resizeObserver?.disconnect();
   if (animationFrameId !== null) {
     cancelAnimationFrame(animationFrameId);
   }
@@ -623,7 +673,7 @@ onUnmounted(() => {
 
           <!-- Node / Edge Counts -->
           <span class="text-xs text-[var(--text-muted)] font-mono ml-2">
-            {{ activeSimNodes.length }} nodes • {{ activeSimEdges.length }} edges
+            {{ nodeCount }} nodes • {{ edgeCount }} edges
           </span>
         </div>
 

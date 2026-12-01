@@ -631,34 +631,55 @@ impl MetadataIndex {
     pub fn get_graph_data(&self) -> Result<GraphData, String> {
         let conn = self.get_connection()?;
 
-        // 1. Nodes
+        // 1. Tags per file
+        let mut tags_by_file: HashMap<String, Vec<String>> = HashMap::new();
+        let mut tag_stmt = conn
+            .prepare("SELECT DISTINCT file_path, tag FROM tags")
+            .map_err(|e| e.to_string())?;
+        let tag_rows = tag_stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for t_res in tag_rows {
+            if let Ok((file_path, tag)) = t_res {
+                tags_by_file.entry(file_path).or_default().push(tag);
+            }
+        }
+
+        // 2. Nodes + resolution lookup (exact path, path without .md, and stem)
         let mut file_stmt = conn.prepare("SELECT path FROM files").map_err(|e| e.to_string())?;
         let file_rows = file_stmt
             .query_map([], |row| row.get::<_, String>(0))
             .map_err(|e| e.to_string())?;
 
         let mut nodes = Vec::new();
-        let mut all_files = HashSet::new();
+        let mut lookup: HashMap<String, String> = HashMap::new();
 
         for f_res in file_rows {
             let path = f_res.map_err(|e| e.to_string())?;
-            all_files.insert(path.clone());
+            let lower = path.to_lowercase();
+            let without_ext = lower.strip_suffix(".md").unwrap_or(&lower).to_string();
             let name = Path::new(&path)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or(&path)
                 .to_string();
+            let stem_lower = name.to_lowercase();
 
+            lookup.entry(lower).or_insert_with(|| path.clone());
+            lookup.entry(without_ext).or_insert_with(|| path.clone());
+            lookup.entry(stem_lower).or_insert_with(|| path.clone());
+
+            let tags = tags_by_file.remove(&path).unwrap_or_default();
             nodes.push(GraphNode {
                 id: path.clone(),
                 name,
                 path,
                 link_count: 0,
-                tags: Vec::new(),
+                tags,
             });
         }
 
-        // 2. Links / Edges
+        // 3. Links / Edges
         let mut link_stmt = conn
             .prepare("SELECT source_path, target_note FROM links WHERE is_embed = 0")
             .map_err(|e| e.to_string())?;
@@ -675,11 +696,25 @@ impl MetadataIndex {
 
         for r in link_rows {
             let (source, target_raw) = r.map_err(|e| e.to_string())?;
-            let target = if target_raw.ends_with(".md") {
-                target_raw
-            } else {
-                format!("{}.md", target_raw)
-            };
+            let key_raw = target_raw.trim().to_lowercase();
+            let key_no_ext = key_raw.strip_suffix(".md").unwrap_or(&key_raw);
+            let key_stem = Path::new(key_no_ext)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(key_no_ext);
+
+            let target = lookup
+                .get(&key_raw)
+                .or_else(|| lookup.get(key_no_ext))
+                .or_else(|| lookup.get(key_stem))
+                .cloned()
+                .unwrap_or_else(|| {
+                    if target_raw.ends_with(".md") {
+                        target_raw
+                    } else {
+                        format!("{}.md", target_raw)
+                    }
+                });
 
             // Edge key
             let key = format!("{}->{}", source, target);
