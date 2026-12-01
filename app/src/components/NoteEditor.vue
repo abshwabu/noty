@@ -72,6 +72,7 @@ const saveStatus = ref<'Saved' | 'Saving...' | 'Unsaved changes'>('Saved');
 const editorContainer = ref<HTMLDivElement | null>(null);
 let editorView: EditorView | null = null;
 let saveDebounceTimer: any = null;
+let loadRequestId = 0;
 
 // CodeMirror dynamic configuration compartments
 const lineNumbersCompartment = new Compartment();
@@ -329,11 +330,12 @@ function toggleMode() {
 async function loadFileContent() {
   const targetPath = activePath.value;
   if (!targetPath || isImageAttachment.value) return;
+  const reqId = ++loadRequestId;
   try {
     const content = await invoke<string>('vault_read_file', {
       relativePath: targetPath,
     });
-    if (targetPath !== activePath.value) return;
+    if (reqId !== loadRequestId || targetPath !== activePath.value) return;
     noteContent.value = content;
     vault.activeFileContent = content;
 
@@ -547,6 +549,7 @@ function initOrReconfigureCodeMirror() {
   const cached = getCachedEditorState(cacheKey);
 
   if (cached && cached.doc.toString() === noteContent.value) {
+    editorContainer.value.replaceChildren();
     editorView = new EditorView({
       state: cached,
       parent: editorContainer.value,
@@ -672,6 +675,7 @@ function initOrReconfigureCodeMirror() {
     ],
   });
 
+  editorContainer.value.replaceChildren();
   editorView = new EditorView({
     state,
     parent: editorContainer.value,
@@ -683,8 +687,10 @@ watch(
   () => [activePath.value, vault.currentVault?.path],
   ([_newPath, newVaultPath], [oldPath, oldVaultPath]) => {
     closeFindBar();
-    if (oldPath && editorView) {
-      setCachedEditorState(getEditorCacheKey(oldPath, oldVaultPath || ''), editorView.state);
+    if (editorView) {
+      if (oldPath) {
+        setCachedEditorState(getEditorCacheKey(oldPath, oldVaultPath || ''), editorView.state);
+      }
       editorView.destroy();
       editorView = null;
     }
