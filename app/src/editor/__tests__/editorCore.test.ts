@@ -193,4 +193,30 @@ describe('Editor Core - Performance with 10,000 Lines', () => {
     expect(duration).toBeLessThan(500); // Must be fast and virtualized (< 500ms)
     view.destroy();
   });
+
+  it('renders block widgets (tables, math, mermaid) in Live Preview without throwing block decoration plugin error', () => {
+    const doc = [
+      '# Weekly Review',
+      '',
+      '| Metric | Value |',
+      '| ------ | ----- |',
+      '| Signups | 42 |',
+      '',
+      '$$',
+      'E = mc^2',
+      '$$',
+    ].join('\n');
+
+    const parent = document.createElement('div');
+    const state = EditorState.create({
+      doc,
+      extensions: [markdown(), livePreviewPlugin],
+    });
+    const view = new EditorView({ state, parent });
+
+    expect(view.dom.classList.contains('cm-editor')).toBe(true);
+    expect(view.contentDOM.classList.contains('cm-content')).toBe(true);
+    expect(view.dom.querySelector('.cm-table-wrapper')).not.toBeNull();
+    view.destroy();
+  });
 });

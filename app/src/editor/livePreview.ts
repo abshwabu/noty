@@ -6,7 +6,7 @@ import {
   ViewUpdate,
   WidgetType,
 } from '@codemirror/view';
-import { RangeSetBuilder } from '@codemirror/state';
+import { RangeSetBuilder, StateField, type EditorState, type Extension } from '@codemirror/state';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import mermaid from 'mermaid';
@@ -509,9 +509,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
     }
   }
 
-  // 6. Multi-line Block Widgets (Mermaid & Math)
-  collectBlockWidgets(view, queued);
-
   // Sort strictly by from ascending; line decorations first at same position
   queued.sort((a, b) => {
     if (a.from !== b.from) return a.from - b.from;
@@ -715,8 +712,8 @@ function collectInlineFormatting(
   }
 }
 
-function collectBlockWidgets(view: EditorView, queued: QueuedDeco[]) {
-  const { doc, selection } = view.state;
+function collectBlockWidgets(state: EditorState, queued: QueuedDeco[]) {
+  const { doc, selection } = state;
   const cursorHead = selection.main.head;
   const fullText = doc.toString();
 
@@ -801,10 +798,42 @@ function collectBlockWidgets(view: EditorView, queued: QueuedDeco[]) {
   }
 }
 
+function buildBlockWidgetDecorations(state: EditorState): DecorationSet {
+  const queued: QueuedDeco[] = [];
+  collectBlockWidgets(state, queued);
+
+  queued.sort((a, b) => {
+    if (a.from !== b.from) return a.from - b.from;
+    return a.to - b.to;
+  });
+
+  const builder = new RangeSetBuilder<Decoration>();
+  let lastEnd = -1;
+  for (const item of queued) {
+    if (item.from < lastEnd) continue;
+    lastEnd = item.to;
+    builder.add(item.from, item.to, item.deco);
+  }
+  return builder.finish();
+}
+
+const livePreviewBlockField = StateField.define<DecorationSet>({
+  create(state) {
+    return buildBlockWidgetDecorations(state);
+  },
+  update(deco, tr) {
+    if (tr.docChanged || tr.selection) {
+      return buildBlockWidgetDecorations(tr.state);
+    }
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 /**
- * CodeMirror 6 ViewPlugin that manages Live Preview decorations
+ * CodeMirror 6 ViewPlugin that manages inline Live Preview decorations
  */
-export const livePreviewPlugin = ViewPlugin.fromClass(
+const livePreviewInlinePlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
 
@@ -826,3 +855,11 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
     decorations: (v) => v.decorations,
   }
 );
+
+/**
+ * Combined Live Preview extension (inline ViewPlugin + block-widget StateField)
+ */
+export const livePreviewPlugin: Extension = [
+  livePreviewInlinePlugin,
+  livePreviewBlockField,
+];
