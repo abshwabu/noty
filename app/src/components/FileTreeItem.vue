@@ -2,6 +2,8 @@
 import { ref, computed, nextTick } from 'vue';
 import type { FileNode } from '../types/vault';
 import { useVaultStore } from '../stores/vault';
+import { useWorkspaceStore } from '../stores/workspace';
+import { useDeviceStore } from '../stores/device';
 import {
   ChevronRight,
   ChevronDown,
@@ -24,10 +26,12 @@ const emit = defineEmits<{
 }>();
 
 const store = useVaultStore();
+const workspace = useWorkspaceStore();
+const deviceStore = useDeviceStore();
 const depth = computed(() => props.depth || 0);
 
 const isCollapsed = computed(() => store.collapsedFolders.has(props.node.relative_path));
-const isActive = computed(() => !props.node.is_dir && store.activeFilePath === props.node.relative_path);
+const isActive = computed(() => !props.node.is_dir && (workspace.activeNotePath || store.activeFilePath) === props.node.relative_path);
 
 // Inline rename state
 const isEditing = ref(false);
@@ -48,11 +52,15 @@ const fileIcon = computed(() => {
   return File;
 });
 
-function handleClick() {
+async function handleClick() {
   if (props.node.is_dir) {
     store.toggleFolderCollapse(props.node.relative_path);
   } else {
-    store.openFile(props.node.relative_path);
+    workspace.openNote(props.node.relative_path);
+    await store.openFile(props.node.relative_path);
+    if (deviceStore.isMobile) {
+      deviceStore.closeDrawers();
+    }
   }
 }
 
