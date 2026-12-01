@@ -1,11 +1,76 @@
 package com.noty.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
 
 class MainActivity : TauriActivity() {
+  private var appWebView: WebView? = null
+
+  private val pickFolderLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+      if (treeUri == null) {
+        dispatchWebEvent("noty:android-folder-picked", mapOf("cancelled" to "true"))
+        return@registerForActivityResult
+      }
+
+      try {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        contentResolver.takePersistableUriPermission(treeUri, flags)
+      } catch (_: Exception) {}
+
+      Thread {
+        try {
+          val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+          val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+          val rawName = queryDisplayName(rootDocUri)
+            ?: treeDocId.substringAfterLast(':').substringAfterLast('/').ifBlank { "Imported Vault" }
+          val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "-").ifBlank { "Imported Vault" }
+
+          val vaultsRoot = File(filesDir, "vaults")
+          if (!vaultsRoot.exists()) vaultsRoot.mkdirs()
+          val destDir = File(vaultsRoot, safeName)
+          if (!destDir.exists()) destDir.mkdirs()
+
+          val copied = copyTreeToDirectory(treeUri, treeDocId, destDir)
+          dispatchWebEvent(
+            "noty:android-folder-picked",
+            mapOf(
+              "path" to destDir.absolutePath,
+              "name" to safeName,
+              "count" to copied.toString(),
+            ),
+          )
+        } catch (e: Exception) {
+          dispatchWebEvent(
+            "noty:android-folder-picked",
+            mapOf("error" to (e.message ?: "Failed to import folder")),
+          )
+        }
+      }.start()
+    }
+
+  inner class NotyAndroidBridge {
+    @JavascriptInterface
+    fun pickVaultFolder() {
+      runOnUiThread {
+        pickFolderLauncher.launch(null)
+      }
+    }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    appWebView = webView
+    webView.addJavascriptInterface(NotyAndroidBridge(), "NotyAndroid")
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -15,6 +80,63 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     handleIntent(intent)
+  }
+
+  private fun queryDisplayName(docUri: Uri): String? {
+    return try {
+      contentResolver.query(
+        docUri,
+        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+        null,
+        null,
+        null,
+      )?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun copyTreeToDirectory(treeUri: Uri, parentDocId: String, destDir: File): Int {
+    var count = 0
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+    val projection = arrayOf(
+      DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+      DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+      DocumentsContract.Document.COLUMN_MIME_TYPE,
+    )
+
+    contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+      val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+      val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+      val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+      while (cursor.moveToNext()) {
+        val childId = cursor.getString(idCol) ?: continue
+        val childName = cursor.getString(nameCol) ?: continue
+        val mimeType = cursor.getString(mimeCol) ?: ""
+
+        if (childName == "." || childName == "..") continue
+
+        if (DocumentsContract.Document.MIME_TYPE_DIR == mimeType) {
+          val subDir = File(destDir, childName)
+          if (!subDir.exists()) subDir.mkdirs()
+          count += copyTreeToDirectory(treeUri, childId, subDir)
+        } else {
+          val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+          val outFile = File(destDir, childName)
+          contentResolver.openInputStream(childUri)?.use { input ->
+            outFile.outputStream().use { output ->
+              input.copyTo(output)
+            }
+          }
+          count++
+        }
+      }
+    }
+
+    return count
   }
 
   private fun handleIntent(intent: Intent?) {
@@ -40,14 +162,10 @@ class MainActivity : TauriActivity() {
   private fun dispatchWebEvent(eventName: String, data: Map<String, String>) {
     val jsonPayload = org.json.JSONObject(data).toString()
     val script = "window.dispatchEvent(new CustomEvent('$eventName', { detail: $jsonPayload }));"
-    
-    window.decorView.postDelayed({
-      try {
-        val webViewField = TauriActivity::class.java.getDeclaredField("mWebView")
-        webViewField.isAccessible = true
-        val webView = webViewField.get(this) as? WebView
-        webView?.evaluateJavascript(script, null)
-      } catch (_: Exception) {}
-    }, 500)
+
+    val webView = appWebView ?: return
+    webView.post {
+      webView.evaluateJavascript(script, null)
+    }
   }
 }

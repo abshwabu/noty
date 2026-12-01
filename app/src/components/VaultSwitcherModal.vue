@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import { useDeviceStore } from '../stores/device';
 import { useVaultStore } from '../stores/vault';
 import { exportVaultToZip, importVaultFromZip, triggerFileDownload } from '../services/vaultStorage';
@@ -77,10 +77,49 @@ async function handleZipExport() {
 }
 
 async function handleOpenPicker() {
+  const androidBridge = (window as any).NotyAndroid;
+  if (androidBridge?.pickVaultFolder) {
+    zipStatus.value = 'Select a folder to open as vault...';
+    androidBridge.pickVaultFolder();
+    return;
+  }
   const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
   if (device.isMobile || !isTauri) folderInput.value?.click();
   else await store.pickAndOpenVault();
 }
+
+async function handleAndroidFolderPicked(e: Event) {
+  const detail = (e as CustomEvent).detail || {};
+  if (detail.cancelled) {
+    zipStatus.value = null;
+    return;
+  }
+  if (detail.error) {
+    zipStatus.value = `Folder import failed: ${detail.error}`;
+    return;
+  }
+  if (detail.path) {
+    zipStatus.value = `Opening ${detail.name || 'folder'} (${detail.count || 0} files)...`;
+    try {
+      await store.openVault(detail.path);
+      zipStatus.value = `Opened ${detail.name || 'folder'} as a vault!`;
+      setTimeout(() => {
+        zipStatus.value = null;
+        store.showVaultSwitcher = false;
+      }, 900);
+    } catch (err: any) {
+      zipStatus.value = `Failed to open folder: ${err.message || String(err)}`;
+    }
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('noty:android-folder-picked', handleAndroidFolderPicked);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('noty:android-folder-picked', handleAndroidFolderPicked);
+});
 
 async function handleOpenRecent(path: string) {
   await store.openVault(path);
