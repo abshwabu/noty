@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
-import { useDeviceStore } from '../stores/device';
 import { useVaultStore } from '../stores/vault';
 import { exportVaultToZip, importVaultFromZip, triggerFileDownload } from '../services/vaultStorage';
 import {
@@ -17,7 +16,6 @@ import {
 } from 'lucide-vue-next';
 
 const store = useVaultStore();
-const device = useDeviceStore();
 const folderInput = ref<HTMLInputElement | null>(null);
 
 const newVaultName = ref('');
@@ -84,8 +82,18 @@ async function handleOpenPicker() {
     return;
   }
   const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
-  if (device.isMobile || !isTauri) folderInput.value?.click();
-  else await store.pickAndOpenVault();
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  if (!isTauri || isAndroid) {
+    folderInput.value?.click();
+    return;
+  }
+  zipStatus.value = 'Select a folder to open as vault...';
+  try {
+    await store.pickAndOpenVault();
+    zipStatus.value = null;
+  } catch (err: any) {
+    zipStatus.value = `Failed to open folder: ${err?.message || String(err)}`;
+  }
 }
 
 async function handleAndroidFolderPicked(e: Event) {
