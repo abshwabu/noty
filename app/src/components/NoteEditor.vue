@@ -28,7 +28,7 @@ import { livePreviewPlugin } from '../editor/livePreview';
 import { wikilinkAutocomplete } from '../editor/autocomplete';
 import { insertSmartNewline, smartIndent, smartOutdent, toggleTaskUnderCursor } from '../editor/keymaps';
 import { createAttachmentHandler } from '../editor/attachments';
-import { getCachedEditorState, setCachedEditorState } from '../editor/stateCache';
+import { getCachedEditorState, setCachedEditorState, clearAllCachedEditorStates } from '../editor/stateCache';
 import NoteProperties from './editor/NoteProperties.vue';
 import ReadingView from './editor/ReadingView.vue';
 import EditorContextMenu from './EditorContextMenu.vue';
@@ -327,13 +327,20 @@ function toggleMode() {
 
 // Load note content
 async function loadFileContent() {
-  if (!activePath.value || isImageAttachment.value) return;
+  const targetPath = activePath.value;
+  if (!targetPath || isImageAttachment.value) return;
   try {
     const content = await invoke<string>('vault_read_file', {
-      relativePath: activePath.value,
+      relativePath: targetPath,
     });
+    if (targetPath !== activePath.value) return;
     noteContent.value = content;
     vault.activeFileContent = content;
+
+    if (editorView && editorView.state.doc.toString() !== content) {
+      editorView.destroy();
+      editorView = null;
+    }
 
     // Restore tab's saved mode or default mode from settings
     if (props.leafId) {
@@ -353,7 +360,7 @@ async function loadFileContent() {
       });
     }
   } catch (err) {
-    console.warn(`Failed to read file ${activePath.value}:`, err);
+    console.warn(`Failed to read file ${targetPath}:`, err);
   }
 }
 
@@ -497,38 +504,54 @@ function getCustomTheme() {
   );
 }
 
+function getEditorCacheKey(path: string, vaultPath: string = vault.currentVault?.path || ''): string {
+  return `${vaultPath}::${path}`;
+}
+
+function reconfigureEditorCompartments(view: EditorView) {
+  view.dispatch({
+    effects: [
+      livePreviewCompartment.reconfigure(
+        currentMode.value === 'live' ? livePreviewPlugin : []
+      ),
+      lineNumbersCompartment.reconfigure(
+        settings.editor.lineNumbers ? cmLineNumbers() : []
+      ),
+      vimCompartment.reconfigure(settings.editor.vimMode ? vim() : []),
+      foldCompartment.reconfigure(
+        settings.editor.foldHeadings !== false ? [codeFolding(), foldGutter()] : []
+      ),
+    ],
+  });
+  view.requestMeasure();
+}
+
 function initOrReconfigureCodeMirror() {
   if (!editorContainer.value || isImageAttachment.value || currentMode.value === 'reading') {
     return;
   }
 
-  // If view already exists, reconfigure compartments
+  // If view already exists, check if content matches and reconfigure compartments
   if (editorView) {
-    editorView.dispatch({
-      effects: [
-        livePreviewCompartment.reconfigure(
-          currentMode.value === 'live' ? livePreviewPlugin : []
-        ),
-        lineNumbersCompartment.reconfigure(
-          settings.editor.lineNumbers ? cmLineNumbers() : []
-        ),
-        vimCompartment.reconfigure(settings.editor.vimMode ? vim() : []),
-        foldCompartment.reconfigure(
-          settings.editor.foldHeadings ? [codeFolding(), foldGutter()] : []
-        ),
-      ],
-    });
-    return;
+    if (editorView.state.doc.toString() !== noteContent.value) {
+      editorView.destroy();
+      editorView = null;
+    } else {
+      reconfigureEditorCompartments(editorView);
+      return;
+    }
   }
 
   // Check cached EditorState for tab switch history preservation
-  const cached = getCachedEditorState(activePath.value);
+  const cacheKey = getEditorCacheKey(activePath.value);
+  const cached = getCachedEditorState(cacheKey);
 
-  if (cached) {
+  if (cached && cached.doc.toString() === noteContent.value) {
     editorView = new EditorView({
       state: cached,
       parent: editorContainer.value,
     });
+    reconfigureEditorCompartments(editorView);
     return;
   }
 
@@ -658,12 +681,15 @@ function initOrReconfigureCodeMirror() {
 // Watchers
 watch(
   () => [activePath.value, vault.currentVault?.path],
-  ([_newPath], [oldPath]) => {
+  ([_newPath, newVaultPath], [oldPath, oldVaultPath]) => {
     closeFindBar();
     if (oldPath && editorView) {
-      setCachedEditorState(oldPath, editorView.state);
+      setCachedEditorState(getEditorCacheKey(oldPath, oldVaultPath || ''), editorView.state);
       editorView.destroy();
       editorView = null;
+    }
+    if (newVaultPath !== oldVaultPath) {
+      clearAllCachedEditorStates();
     }
     loadFileContent();
   }
@@ -813,7 +839,7 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', handleAppPauseFlush);
   if (activePath.value && editorView) {
     handleAppPauseFlush();
-    setCachedEditorState(activePath.value, editorView.state);
+    setCachedEditorState(getEditorCacheKey(activePath.value), editorView.state);
     editorView.destroy();
     editorView = null;
   }
