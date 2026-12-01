@@ -219,4 +219,21 @@ describe('Editor Core - Performance with 10,000 Lines', () => {
     expect(view.dom.querySelector('.cm-table-wrapper')).not.toBeNull();
     view.destroy();
   });
+
+  it('applies Live Preview inline formatting on the same line once cursor moves past with Space', () => {
+    const doc = '**bold** ';
+    const parent = document.createElement('div');
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: doc.length },
+      extensions: [markdown(), livePreviewPlugin],
+    });
+    const view = new EditorView({ state, parent });
+
+    const boldSpan = view.dom.querySelector('.cm-bold');
+    expect(boldSpan).not.toBeNull();
+    expect(boldSpan?.textContent).toBe('bold');
+    expect(view.contentDOM.textContent).not.toContain('**');
+    view.destroy();
+  });
 });

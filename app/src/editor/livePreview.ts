@@ -428,8 +428,8 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         const level = headingMatch[1].length;
         const markerLen = headingMatch[1].length + 1; // "# "
 
-        if (!isCursorOnLine) {
-          // Conceal the '# ' marker
+        if (cursorHead < line.from || cursorHead > line.from + markerLen) {
+          // Conceal the '# ' marker when cursor is outside the marker
           queued.push({
             from: line.from,
             to: line.from + markerLen,
@@ -501,9 +501,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
       }
 
       // 5. Inline Formatting (bold, italic, strike, highlight, inline code, comments, inline math)
-      if (!isCursorOnLine) {
-        collectInlineFormatting(line.from, text, queued);
-      }
+      collectInlineFormatting(line.from, text, cursorHead, queued);
 
       pos = line.to + 1;
     }
@@ -537,93 +535,51 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 function collectInlineFormatting(
   lineFrom: number,
   text: string,
+  cursorHead: number,
   queued: QueuedDeco[]
 ) {
-  // Highlight: ==text==
-  const highlightRegex = /==([^=\n]+)==/g;
+  const isCursorOutside = (start: number, end: number) =>
+    cursorHead < start || cursorHead > end;
+
+  const addPairedToken = (regex: RegExp, markerLen: number, markClass: string) => {
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(text)) !== null) {
+      const start = lineFrom + m.index;
+      const end = start + m[0].length;
+      if (isCursorOutside(start, end)) {
+        queued.push({ from: start, to: start + markerLen, deco: Decoration.replace({}) });
+        queued.push({ from: end - markerLen, to: end, deco: Decoration.replace({}) });
+      }
+      queued.push({
+        from: start + markerLen,
+        to: end - markerLen,
+        deco: Decoration.mark({ class: markClass }),
+      });
+    }
+  };
+
+  addPairedToken(/==([^=\n]+)==/g, 2, 'cm-highlight');
+  addPairedToken(/~~([^~\n]+)~~/g, 2, 'cm-strikethrough line-through text-[var(--text-muted)]');
+  addPairedToken(/\*\*([^*\n]+)\*\*/g, 2, 'cm-bold font-bold');
+  addPairedToken(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, 1, 'cm-italic italic');
+  addPairedToken(/(?<!`)`([^`\n]+)`(?!`)/g, 1, 'cm-inline-code px-1.5 py-0.5 rounded bg-[var(--background-secondary)] font-mono text-sm text-[var(--text-accent)]');
+
   let match: RegExpExecArray | null;
-  while ((match = highlightRegex.exec(text)) !== null) {
-    const start = lineFrom + match.index;
-    const end = start + match[0].length;
-    queued.push({ from: start, to: start + 2, deco: Decoration.replace({}) });
-    queued.push({
-      from: start + 2,
-      to: end - 2,
-      deco: Decoration.mark({ class: 'cm-highlight' }),
-    });
-    queued.push({ from: end - 2, to: end, deco: Decoration.replace({}) });
-  }
-
-  // Strikethrough: ~~text~~
-  const strikeRegex = /~~([^~\n]+)~~/g;
-  while ((match = strikeRegex.exec(text)) !== null) {
-    const start = lineFrom + match.index;
-    const end = start + match[0].length;
-    queued.push({ from: start, to: start + 2, deco: Decoration.replace({}) });
-    queued.push({
-      from: start + 2,
-      to: end - 2,
-      deco: Decoration.mark({ class: 'cm-strikethrough line-through text-[var(--text-muted)]' }),
-    });
-    queued.push({ from: end - 2, to: end, deco: Decoration.replace({}) });
-  }
-
-  // Bold: **text**
-  const boldRegex = /\*\*([^*\n]+)\*\*/g;
-  while ((match = boldRegex.exec(text)) !== null) {
-    const start = lineFrom + match.index;
-    const end = start + match[0].length;
-    queued.push({ from: start, to: start + 2, deco: Decoration.replace({}) });
-    queued.push({
-      from: start + 2,
-      to: end - 2,
-      deco: Decoration.mark({ class: 'cm-bold font-bold' }),
-    });
-    queued.push({ from: end - 2, to: end, deco: Decoration.replace({}) });
-  }
-
-  // Italic: *text*
-  const italicRegex = /(?<!\*)\*([^*\n]+)\*(?!\*)/g;
-  while ((match = italicRegex.exec(text)) !== null) {
-    const start = lineFrom + match.index;
-    const end = start + match[0].length;
-    queued.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
-    queued.push({
-      from: start + 1,
-      to: end - 1,
-      deco: Decoration.mark({ class: 'cm-italic italic' }),
-    });
-    queued.push({ from: end - 1, to: end, deco: Decoration.replace({}) });
-  }
-
-  // Inline Code: `code`
-  const codeRegex = /(?<!`)`([^`\n]+)`(?!`)/g;
-  while ((match = codeRegex.exec(text)) !== null) {
-    const start = lineFrom + match.index;
-    const end = start + match[0].length;
-    queued.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
-    queued.push({
-      from: start + 1,
-      to: end - 1,
-      deco: Decoration.mark({
-        class: 'cm-inline-code px-1.5 py-0.5 rounded bg-[var(--background-secondary)] font-mono text-sm text-[var(--text-accent)]',
-      }),
-    });
-    queued.push({ from: end - 1, to: end, deco: Decoration.replace({}) });
-  }
 
   // Inline Math: $math$
   const mathRegex = /(?<!\$)\$([^$\n]+)\$(?!\$)/g;
   while ((match = mathRegex.exec(text)) !== null) {
     const start = lineFrom + match.index;
     const end = start + match[0].length;
-    queued.push({
-      from: start,
-      to: end,
-      deco: Decoration.replace({
-        widget: new MathWidget(match[1], false),
-      }),
-    });
+    if (isCursorOutside(start, end)) {
+      queued.push({
+        from: start,
+        to: end,
+        deco: Decoration.replace({
+          widget: new MathWidget(match[1], false),
+        }),
+      });
+    }
   }
 
   // Comments: %%comment%%
@@ -631,11 +587,13 @@ function collectInlineFormatting(
   while ((match = commentRegex.exec(text)) !== null) {
     const start = lineFrom + match.index;
     const end = start + match[0].length;
-    queued.push({
-      from: start,
-      to: end,
-      deco: Decoration.replace({}),
-    });
+    if (isCursorOutside(start, end)) {
+      queued.push({
+        from: start,
+        to: end,
+        deco: Decoration.replace({}),
+      });
+    }
   }
 
   // Embeds: ![[Note]] or ![[image.png]]
@@ -643,13 +601,15 @@ function collectInlineFormatting(
   while ((match = embedRegex.exec(text)) !== null) {
     const start = lineFrom + match.index;
     const end = start + match[0].length;
-    queued.push({
-      from: start,
-      to: end,
-      deco: Decoration.replace({
-        widget: new EmbedWidget(match[1].trim()),
-      }),
-    });
+    if (isCursorOutside(start, end)) {
+      queued.push({
+        from: start,
+        to: end,
+        deco: Decoration.replace({
+          widget: new EmbedWidget(match[1].trim()),
+        }),
+      });
+    }
   }
 
   // Wikilinks: [[Note]], [[Note|Alias]], [[Note#Heading]], [[Note#^block]]
@@ -659,20 +619,21 @@ function collectInlineFormatting(
   while ((match = wikilinkRegex.exec(text)) !== null) {
     const start = lineFrom + match.index;
     const end = start + match[0].length;
-    const parsed = parseWikilinkInner(match[1], false, availableFiles);
-
-    queued.push({
-      from: start,
-      to: end,
-      deco: Decoration.replace({
-        widget: new WikilinkWidget(
-          parsed.targetNote,
-          parsed.displayText,
-          parsed.isResolved,
-          parsed.heading
-        ),
-      }),
-    });
+    if (isCursorOutside(start, end)) {
+      const parsed = parseWikilinkInner(match[1], false, availableFiles);
+      queued.push({
+        from: start,
+        to: end,
+        deco: Decoration.replace({
+          widget: new WikilinkWidget(
+            parsed.targetNote,
+            parsed.displayText,
+            parsed.isResolved,
+            parsed.heading
+          ),
+        }),
+      });
+    }
   }
 
   // Markdown links: [label](url)
@@ -680,13 +641,15 @@ function collectInlineFormatting(
   while ((match = mdLinkRegex.exec(text)) !== null) {
     const start = lineFrom + match.index;
     const end = start + match[0].length;
-    queued.push({
-      from: start,
-      to: end,
-      deco: Decoration.replace({
-        widget: new MarkdownLinkWidget(match[1], match[2]),
-      }),
-    });
+    if (isCursorOutside(start, end)) {
+      queued.push({
+        from: start,
+        to: end,
+        deco: Decoration.replace({
+          widget: new MarkdownLinkWidget(match[1], match[2]),
+        }),
+      });
+    }
   }
 
   // Tags: #tag or #nested/tag
