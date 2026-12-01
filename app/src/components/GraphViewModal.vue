@@ -320,6 +320,13 @@ function stepPhysics() {
   simAlpha *= 0.985;
 }
 
+function getRenderedNodeRadius(node: SimNode): number {
+  const base = node.radius * nodeSizeMultiplier.value;
+  // Inverse-scale in world space so circles decrease in size as you zoom in
+  const scaleFactor = zoom.value > 1 ? 1 / Math.pow(zoom.value, 1.15) : 1 / Math.pow(zoom.value, 0.35);
+  return Math.max(1.2, base * scaleFactor);
+}
+
 // Render Loop
 function render() {
   const canvas = canvasRef.value;
@@ -336,6 +343,10 @@ function render() {
   ctx.translate(panX.value, panY.value);
   ctx.scale(zoom.value, zoom.value);
 
+  const edgeWidthScale = Math.pow(zoom.value, 0.6);
+  const arrowScale = Math.pow(zoom.value, 0.75);
+  const labelFontSize = 11 / Math.pow(zoom.value, 0.8);
+
   // 1. Draw Edges
   for (const edge of activeSimEdges) {
     const isHoverConnected =
@@ -347,10 +358,10 @@ function render() {
 
     if (isHoverConnected) {
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.0;
+      ctx.lineWidth = 2.2 / edgeWidthScale;
     } else {
-      ctx.strokeStyle = 'rgba(150, 150, 160, 0.25)';
-      ctx.lineWidth = 1.0;
+      ctx.strokeStyle = 'rgba(165, 175, 195, 0.55)';
+      ctx.lineWidth = 1.3 / edgeWidthScale;
     }
     ctx.stroke();
 
@@ -358,12 +369,12 @@ function render() {
     const dx = edge.target.x - edge.source.x;
     const dy = edge.target.y - edge.source.y;
     const dist = Math.hypot(dx, dy);
-    const tgtRadius = edge.target.radius * nodeSizeMultiplier.value;
-    if (dist > tgtRadius + 8) {
+    const tgtRadius = getRenderedNodeRadius(edge.target);
+    const arrowLen = 7 / arrowScale;
+    if (dist > tgtRadius + arrowLen + 2 / zoom.value) {
       const angle = Math.atan2(dy, dx);
-      const tipX = edge.target.x - Math.cos(angle) * (tgtRadius + 2);
-      const tipY = edge.target.y - Math.sin(angle) * (tgtRadius + 2);
-      const arrowLen = 6;
+      const tipX = edge.target.x - Math.cos(angle) * (tgtRadius + 2 / zoom.value);
+      const tipY = edge.target.y - Math.sin(angle) * (tgtRadius + 2 / zoom.value);
       ctx.beginPath();
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(
@@ -375,7 +386,7 @@ function render() {
         tipY - arrowLen * Math.sin(angle + Math.PI / 7)
       );
       ctx.closePath();
-      ctx.fillStyle = isHoverConnected ? '#38bdf8' : 'rgba(150, 150, 160, 0.45)';
+      ctx.fillStyle = isHoverConnected ? '#38bdf8' : 'rgba(165, 175, 195, 0.75)';
       ctx.fill();
     }
   }
@@ -393,12 +404,12 @@ function render() {
             (e.target === hoveredNode && e.source === node)
         ));
 
-    const radius = node.radius * nodeSizeMultiplier.value;
+    const radius = getRenderedNodeRadius(node);
 
     // Outer glow for hovered, connected, or active note
     if (isHovered || isConnected || isActiveNote) {
       ctx.beginPath();
-      ctx.arc(node.x, node.y, radius + 4, 0, 2 * Math.PI);
+      ctx.arc(node.x, node.y, radius + 3 / zoom.value, 0, 2 * Math.PI);
       ctx.fillStyle = isActiveNote && !isHovered ? 'rgba(56, 189, 248, 0.25)' : 'rgba(124, 58, 237, 0.35)';
       ctx.fill();
     }
@@ -410,8 +421,8 @@ function render() {
     ctx.fill();
 
     // Node Border
-    ctx.strokeStyle = isHovered ? '#7c3aed' : isActiveNote ? '#38bdf8' : 'rgba(255, 255, 255, 0.2)';
-    ctx.lineWidth = isActiveNote ? 2.0 : 1.2;
+    ctx.strokeStyle = isHovered ? '#7c3aed' : isActiveNote ? '#38bdf8' : 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = (isActiveNote ? 2.0 : 1.0) / edgeWidthScale;
     ctx.stroke();
 
     // Label Rendering (Adaptive Level of Detail)
@@ -423,10 +434,10 @@ function render() {
       activeSimNodes.length <= 100;
 
     if (shouldDrawLabel) {
-      ctx.font = '10px Inter, system-ui, sans-serif';
-      ctx.fillStyle = isHovered ? '#ffffff' : 'rgba(220, 220, 230, 0.85)';
+      ctx.font = `${labelFontSize.toFixed(2)}px Inter, system-ui, sans-serif`;
+      ctx.fillStyle = isHovered ? '#ffffff' : 'rgba(220, 220, 230, 0.88)';
       ctx.textAlign = 'center';
-      ctx.fillText(node.name, node.x, node.y + radius + 12);
+      ctx.fillText(node.name, node.x, node.y + radius + 11 / Math.pow(zoom.value, 0.85));
     }
   }
 
@@ -450,10 +461,12 @@ function handleMouseDown(e: MouseEvent) {
   const clickY = (e.clientY - rect.top - panY.value) / zoom.value;
 
   // Check if a node was clicked
+  const hitPadding = 6 / zoom.value;
   const clicked = activeSimNodes.find((n) => {
     const dx = n.x - clickX;
     const dy = n.y - clickY;
-    return dx * dx + dy * dy <= (n.radius + 6) * (n.radius + 6);
+    const hitR = getRenderedNodeRadius(n) + hitPadding;
+    return dx * dx + dy * dy <= hitR * hitR;
   });
 
   if (clicked) {
@@ -483,11 +496,13 @@ function handleMouseMove(e: MouseEvent) {
     panY.value = e.clientY - startPanY;
   } else {
     // Check hover
+    const hitPadding = 6 / zoom.value;
     hoveredNode =
       activeSimNodes.find((n) => {
         const dx = n.x - worldX;
         const dy = n.y - worldY;
-        return dx * dx + dy * dy <= (n.radius + 6) * (n.radius + 6);
+        const hitR = getRenderedNodeRadius(n) + hitPadding;
+        return dx * dx + dy * dy <= hitR * hitR;
       }) || null;
   }
 }
@@ -513,7 +528,7 @@ function handleMouseUp(e: MouseEvent) {
 function handleWheel(e: WheelEvent) {
   e.preventDefault();
   const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
-  const newZoom = Math.min(3.5, Math.max(0.2, zoom.value * zoomFactor));
+  const newZoom = Math.min(6.0, Math.max(0.15, zoom.value * zoomFactor));
 
   // Zoom centered on cursor
   const rect = canvasRef.value?.getBoundingClientRect();
@@ -551,7 +566,7 @@ function handleTouchMove(e: TouchEvent) {
     const t2 = e.touches[1];
     const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
     const scale = currentDist / touchPinchDist;
-    zoom.value = Math.min(3.5, Math.max(0.2, initialTouchZoom * scale));
+    zoom.value = Math.min(6.0, Math.max(0.15, initialTouchZoom * scale));
   } else if (e.touches.length === 1 && isPanning) {
     panX.value = e.touches[0].clientX - touchPanStartX;
     panY.value = e.touches[0].clientY - touchPanStartY;
@@ -702,14 +717,14 @@ onUnmounted(() => {
 
           <!-- Zoom In / Out / Reset -->
           <button
-            @click="zoom = Math.min(3.5, zoom * 1.2)"
+            @click="zoom = Math.min(6.0, zoom * 1.2)"
             class="p-1.5 rounded-md border border-[var(--background-modifier-border)] hover:bg-[var(--background-modifier-hover)] transition-colors text-[var(--text-muted)] hover:text-[var(--text-normal)]"
             title="Zoom In"
           >
             <ZoomIn class="w-4 h-4" />
           </button>
           <button
-            @click="zoom = Math.max(0.2, zoom * 0.8)"
+            @click="zoom = Math.max(0.15, zoom * 0.8)"
             class="p-1.5 rounded-md border border-[var(--background-modifier-border)] hover:bg-[var(--background-modifier-hover)] transition-colors text-[var(--text-muted)] hover:text-[var(--text-normal)]"
             title="Zoom Out"
           >
