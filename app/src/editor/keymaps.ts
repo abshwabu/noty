@@ -129,5 +129,32 @@ export const toggleTaskUnderCursor: Command = (view) => {
     return true;
   }
 
-  return false;
+  // Convert bullet list item to task item
+  const bullet = text.match(/^(\s*)([-*+]\s+)(.*)$/);
+  if (bullet) {
+    const indentLen = bullet[1].length;
+    const markerStart = line.from + indentLen;
+    const markerEnd = markerStart + bullet[2].length;
+    const taskPrefix = '- [ ] ';
+    const head = state.selection.main.head;
+    const newHead = head <= markerEnd ? markerStart + taskPrefix.length : head + (taskPrefix.length - bullet[2].length);
+    view.dispatch({
+      changes: { from: markerStart, to: markerEnd, insert: taskPrefix },
+      selection: { anchor: Math.max(markerStart, newHead) },
+    });
+    return true;
+  }
+
+  // Insert task checkbox at start of line (after indentation)
+  const indentMatch = text.match(/^(\s*)/);
+  const indentLen = indentMatch ? indentMatch[1].length : 0;
+  const insertPos = line.from + indentLen;
+  const taskPrefix = '- [ ] ';
+  const head = state.selection.main.head;
+  const newHead = head <= insertPos ? insertPos + taskPrefix.length : head + taskPrefix.length;
+  view.dispatch({
+    changes: { from: insertPos, to: insertPos, insert: taskPrefix },
+    selection: { anchor: newHead },
+  });
+  return true;
 };

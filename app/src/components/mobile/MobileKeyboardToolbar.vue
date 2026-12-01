@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, onMounted, onUnmounted } from 'vue';
 import { useCommandStore } from '../../stores/commands';
 import {
   Bold,
@@ -18,6 +19,22 @@ import {
 } from 'lucide-vue-next';
 
 const commandStore = useCommandStore();
+const canUndo = ref(false);
+const canRedo = ref(false);
+
+function handleHistoryState(e: Event) {
+  const detail = (e as CustomEvent).detail || {};
+  canUndo.value = Boolean(detail.canUndo);
+  canRedo.value = Boolean(detail.canRedo);
+}
+
+onMounted(() => {
+  window.addEventListener('noty:editor-history-state', handleHistoryState);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('noty:editor-history-state', handleHistoryState);
+});
 
 function formatSelection(prefix: string, suffix: string = prefix) {
   window.dispatchEvent(
@@ -68,6 +85,7 @@ function openCommandPalette() {
     <div class="flex items-center gap-0.5">
       <!-- Command Palette -->
       <button
+        @mousedown.prevent
         @click.prevent="openCommandPalette"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--interactive-accent)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Command Palette"
@@ -78,6 +96,7 @@ function openCommandPalette() {
 
       <!-- Bold -->
       <button
+        @mousedown.prevent
         @click.prevent="formatSelection('**', '**')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Bold"
@@ -88,6 +107,7 @@ function openCommandPalette() {
 
       <!-- Italic -->
       <button
+        @mousedown.prevent
         @click.prevent="formatSelection('*', '*')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Italic"
@@ -98,6 +118,7 @@ function openCommandPalette() {
 
       <!-- Heading -->
       <button
+        @mousedown.prevent
         @click.prevent="insertLinePrefix('## ')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Heading"
@@ -108,6 +129,7 @@ function openCommandPalette() {
 
       <!-- Wikilink -->
       <button
+        @mousedown.prevent
         @click.prevent="formatSelection('[[', ']]')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Insert Link"
@@ -118,6 +140,7 @@ function openCommandPalette() {
 
       <!-- Task Checkbox -->
       <button
+        @mousedown.prevent
         @click.prevent="toggleTask"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Toggle Task Checkbox"
@@ -128,6 +151,7 @@ function openCommandPalette() {
 
       <!-- Bullet List -->
       <button
+        @mousedown.prevent
         @click.prevent="insertLinePrefix('- ')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Bullet List"
@@ -138,6 +162,7 @@ function openCommandPalette() {
 
       <!-- Numbered List -->
       <button
+        @mousedown.prevent
         @click.prevent="insertLinePrefix('1. ')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Numbered List"
@@ -148,6 +173,7 @@ function openCommandPalette() {
 
       <!-- Indent -->
       <button
+        @mousedown.prevent
         @click.prevent="indent(true)"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Indent"
@@ -158,6 +184,7 @@ function openCommandPalette() {
 
       <!-- Outdent -->
       <button
+        @mousedown.prevent
         @click.prevent="indent(false)"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Outdent"
@@ -168,6 +195,7 @@ function openCommandPalette() {
 
       <!-- Quote -->
       <button
+        @mousedown.prevent
         @click.prevent="insertLinePrefix('> ')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Blockquote"
@@ -178,6 +206,7 @@ function openCommandPalette() {
 
       <!-- Inline Code -->
       <button
+        @mousedown.prevent
         @click.prevent="formatSelection('`', '`')"
         class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
         title="Inline Code"
@@ -188,8 +217,11 @@ function openCommandPalette() {
 
       <!-- Undo -->
       <button
+        @mousedown.prevent
         @click.prevent="undo"
-        class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-muted)] active:text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
+        :disabled="!canUndo"
+        class="min-w-[42px] min-h-[40px] flex items-center justify-center rounded transition-colors"
+        :class="canUndo ? 'text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)]' : 'text-[var(--text-faint)] opacity-35 cursor-not-allowed'"
         title="Undo"
         aria-label="Undo"
       >
@@ -198,8 +230,11 @@ function openCommandPalette() {
 
       <!-- Redo -->
       <button
+        @mousedown.prevent
         @click.prevent="redo"
-        class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-muted)] active:text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
+        :disabled="!canRedo"
+        class="min-w-[42px] min-h-[40px] flex items-center justify-center rounded transition-colors"
+        :class="canRedo ? 'text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)]' : 'text-[var(--text-faint)] opacity-35 cursor-not-allowed'"
         title="Redo"
         aria-label="Redo"
       >

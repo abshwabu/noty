@@ -236,4 +236,25 @@ describe('Editor Core - Performance with 10,000 Lines', () => {
     expect(view.contentDOM.textContent).not.toContain('**');
     view.destroy();
   });
+
+  it('converts plain and bullet lines to task items with toggleTaskUnderCursor', () => {
+    const parent = document.createElement('div');
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: 'Buy milk\n- Walk dog',
+        selection: { anchor: 0 },
+      }),
+      parent,
+    });
+
+    toggleTaskUnderCursor(view);
+    expect(view.state.doc.line(1).text).toBe('- [ ] Buy milk');
+
+    const line2From = view.state.doc.line(2).from;
+    view.dispatch({ selection: { anchor: line2From } });
+    toggleTaskUnderCursor(view);
+    expect(view.state.doc.line(2).text).toBe('- [ ] Walk dog');
+
+    view.destroy();
+  });
 });

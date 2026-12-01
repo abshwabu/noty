@@ -20,7 +20,7 @@ import {
   highlightActiveLineGutter,
 } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
-import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { codeFolding, foldGutter, foldKeymap } from '@codemirror/language';
 import { vim } from '@replit/codemirror-vim';
@@ -526,6 +526,7 @@ function reconfigureEditorCompartments(view: EditorView) {
     ],
   });
   view.requestMeasure();
+  emitHistoryState();
 }
 
 function initOrReconfigureCodeMirror() {
@@ -630,6 +631,9 @@ function initOrReconfigureCodeMirror() {
         ...defaultKeymap,
       ]),
       EditorView.updateListener.of((update) => {
+        if (update.docChanged || update.transactions.length > 0) {
+          emitHistoryState();
+        }
         if (update.docChanged) {
           const newDoc = update.state.doc.toString();
           noteContent.value = newDoc;
@@ -680,6 +684,7 @@ function initOrReconfigureCodeMirror() {
     state,
     parent: editorContainer.value,
   });
+  emitHistoryState();
 }
 
 // Watchers
@@ -760,9 +765,20 @@ function onFormatSelection(e: any) {
   editorView.focus();
 }
 
+function emitHistoryState() {
+  const canUndo = editorView ? undoDepth(editorView.state) > 0 : false;
+  const canRedo = editorView ? redoDepth(editorView.state) > 0 : false;
+  window.dispatchEvent(
+    new CustomEvent('noty:editor-history-state', {
+      detail: { canUndo, canRedo },
+    })
+  );
+}
+
 function onToggleTask() {
   if (!editorView || isImageAttachment.value || currentMode.value === 'reading') return;
   toggleTaskUnderCursor(editorView);
+  editorView.focus();
 }
 
 function onIndentLine(e: any) {
@@ -772,6 +788,7 @@ function onIndentLine(e: any) {
   } else {
     smartOutdent(editorView);
   }
+  editorView.focus();
 }
 
 function onOpenInNoteFind(e: any) {
@@ -781,21 +798,65 @@ function onOpenInNoteFind(e: any) {
 
 function onInsertLinePrefix(e: any) {
   if (!editorView || isImageAttachment.value || currentMode.value === 'reading') return;
-  const prefix = e.detail?.prefix || '';
+  const prefix = String(e.detail?.prefix || '');
+  if (!prefix) return;
   const state = editorView.state;
-  const line = state.doc.lineAt(state.selection.main.head);
-  editorView.dispatch({
-    changes: { from: line.from, to: line.from, insert: prefix },
-  });
+  const head = state.selection.main.head;
+  const line = state.doc.lineAt(head);
+
+  // Heading toggle / replace
+  if (/^#{1,6}\s+$/.test(prefix)) {
+    const existingHeading = line.text.match(/^(#{1,6}\s+)/);
+    if (existingHeading) {
+      const existingLen = existingHeading[1].length;
+      if (existingHeading[1] === prefix) {
+        // Toggle off heading
+        editorView.dispatch({
+          changes: { from: line.from, to: line.from + existingLen, insert: '' },
+        });
+      } else {
+        // Replace existing heading level
+        editorView.dispatch({
+          changes: { from: line.from, to: line.from + existingLen, insert: prefix },
+        });
+      }
+      editorView.focus();
+      return;
+    }
+  }
+
+  const indentMatch = line.text.match(/^(\s*)/);
+  const indentLen = indentMatch ? indentMatch[1].length : 0;
+  const contentStart = line.from + indentLen;
+  const rest = line.text.slice(indentLen);
+
+  if (rest.startsWith(prefix)) {
+    // Toggle off existing line prefix
+    editorView.dispatch({
+      changes: { from: contentStart, to: contentStart + prefix.length, insert: '' },
+    });
+  } else {
+    const newHead = head <= contentStart ? contentStart + prefix.length : head + prefix.length;
+    editorView.dispatch({
+      changes: { from: contentStart, to: contentStart, insert: prefix },
+      selection: { anchor: newHead },
+    });
+  }
   editorView.focus();
 }
 
 function onEditorUndo() {
-  if (editorView) undo(editorView);
+  if (!editorView) return;
+  undo(editorView);
+  emitHistoryState();
+  editorView.focus();
 }
 
 function onEditorRedo() {
-  if (editorView) redo(editorView);
+  if (!editorView) return;
+  redo(editorView);
+  emitHistoryState();
+  editorView.focus();
 }
 
 // Background-safe flush when Android/browser pauses or backgrounds app
