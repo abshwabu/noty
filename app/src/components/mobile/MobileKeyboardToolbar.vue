@@ -21,6 +21,21 @@ import {
 const commandStore = useCommandStore();
 const canUndo = ref(false);
 const canRedo = ref(false);
+const showHeadingMenu = ref(false);
+
+const headingLevels = [
+  { label: 'H1', prefix: '# ' },
+  { label: 'H2', prefix: '## ' },
+  { label: 'H3', prefix: '### ' },
+  { label: 'H4', prefix: '#### ' },
+  { label: 'H5', prefix: '##### ' },
+  { label: 'H6', prefix: '###### ' },
+];
+
+function selectHeading(prefix: string) {
+  insertLinePrefix(prefix);
+  showHeadingMenu.value = false;
+}
 
 function handleHistoryState(e: Event) {
   const detail = (e as CustomEvent).detail || {};
@@ -78,10 +93,27 @@ function openCommandPalette() {
 </script>
 
 <template>
-  <div
-    class="mobile-keyboard-toolbar h-11 w-full border-t border-[var(--background-modifier-border)] bg-[var(--background-secondary)] flex items-center px-1 overflow-x-auto shrink-0 z-30 select-none shadow-md backdrop-blur-md"
-    style="scrollbar-width: none; -ms-overflow-style: none;"
-  >
+  <div class="relative shrink-0 z-30 select-none">
+    <!-- Heading Level Picker Popover (H1 - H6) -->
+    <div
+      v-if="showHeadingMenu"
+      class="absolute bottom-full left-2 mb-1.5 flex items-center gap-1 p-1 rounded-lg border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] shadow-xl backdrop-blur-md"
+    >
+      <button
+        v-for="h in headingLevels"
+        :key="h.label"
+        @mousedown.prevent
+        @click.prevent="selectHeading(h.prefix)"
+        class="px-2.5 py-1.5 rounded text-xs font-semibold text-[var(--text-normal)] hover:bg-[var(--background-modifier-hover)] active:bg-[var(--interactive-accent)] active:text-white transition-colors"
+      >
+        {{ h.label }}
+      </button>
+    </div>
+
+    <div
+      class="mobile-keyboard-toolbar h-11 w-full border-t border-[var(--background-modifier-border)] bg-[var(--background-secondary)] flex items-center px-1 overflow-x-auto shadow-md backdrop-blur-md"
+      style="scrollbar-width: none; -ms-overflow-style: none;"
+    >
     <div class="flex items-center gap-0.5">
       <!-- Command Palette -->
       <button
@@ -116,11 +148,12 @@ function openCommandPalette() {
         <Italic class="w-4 h-4" />
       </button>
 
-      <!-- Heading -->
+      <!-- Heading (H1-H6 menu) -->
       <button
         @mousedown.prevent
-        @click.prevent="insertLinePrefix('## ')"
-        class="min-w-[42px] min-h-[40px] flex items-center justify-center text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)] rounded transition-colors"
+        @click.prevent="showHeadingMenu = !showHeadingMenu"
+        class="min-w-[42px] min-h-[40px] flex items-center justify-center rounded transition-colors"
+        :class="showHeadingMenu ? 'bg-[var(--interactive-accent)] text-white' : 'text-[var(--text-normal)] active:bg-[var(--background-modifier-hover)]'"
         title="Heading"
         aria-label="Heading"
       >
@@ -240,6 +273,7 @@ function openCommandPalette() {
       >
         <Redo2 class="w-4 h-4" />
       </button>
+    </div>
     </div>
   </div>
 </template>
