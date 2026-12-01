@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { useWorkspaceStore } from './workspace';
 import type {
   VaultInfo,
   RecentVault,
@@ -198,8 +199,13 @@ export const useVaultStore = defineStore('vault', {
     async setupVault(info: VaultInfo) {
       this.currentVault = info;
       this.showVaultSwitcher = false;
+      this.activeFilePath = null;
+      this.activeFileContent = '';
+      this.collapsedFolders = new Set();
+      this.fileTree = [];
 
       // Load workspace config
+      let savedActiveFile: string | null = null;
       try {
         const configStr = await invoke<string | null>('vault_read_config', {
           configName: 'workspace',
@@ -213,20 +219,33 @@ export const useVaultStore = defineStore('vault', {
             this.sortBy = cfg.sort_by;
           }
           if (cfg.active_file) {
-            // Attempt to open last active note
-            try {
-              await this.openFile(cfg.active_file);
-            } catch {
-              // File might have been deleted, ignore
-            }
+            savedActiveFile = cfg.active_file;
           }
         }
       } catch (err) {
         console.warn('Could not read workspace.json:', err);
       }
 
-      // Load tree
+      // Load tree before resolving fallback note and workspace layout
       await this.refreshTree();
+
+      const firstNote =
+        this.allFilePaths.find((p) => p.toLowerCase().endsWith('.md')) ||
+        this.allFilePaths[0] ||
+        null;
+      const targetNote =
+        savedActiveFile && this.allFilePaths.includes(savedActiveFile)
+          ? savedActiveFile
+          : firstNote;
+
+      const workspace = useWorkspaceStore();
+      await workspace.loadLayout(targetNote);
+
+      const noteToOpen = workspace.activeNotePath || targetNote;
+      if (noteToOpen && this.allFilePaths.includes(noteToOpen)) {
+        await this.openFile(noteToOpen);
+      }
+
       await this.loadRecentVaults();
     },
 
@@ -252,6 +271,34 @@ export const useVaultStore = defineStore('vault', {
         }
       } catch (err: any) {
         this.errorMessage = `Folder picker error: ${err}`;
+      }
+    },
+
+    async importFilesAsVault(files: File[], vaultName: string) {
+      await this.createVault(vaultName || 'Imported Vault');
+      for (const file of files) {
+        const relativePath = (file.webkitRelativePath || file.name)
+          .replace(/\\/g, '/')
+          .split('/')
+          .slice(file.webkitRelativePath ? 1 : 0)
+          .join('/');
+        if (!relativePath || relativePath.split('/').some((part) => part === '..')) continue;
+        const parent = relativePath.includes('/') ? relativePath.slice(0, relativePath.lastIndexOf('/')) : '';
+        if (parent) await this.createFolder('', parent);
+        await invoke('vault_write_binary', {
+          relativePath,
+          dataBytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+        });
+      }
+      await this.refreshTree();
+      const workspace = useWorkspaceStore();
+      const firstNote =
+        this.allFilePaths.find((p) => p.toLowerCase().endsWith('.md')) ||
+        this.allFilePaths[0] ||
+        null;
+      await workspace.loadLayout(firstNote);
+      if (workspace.activeNotePath && this.allFilePaths.includes(workspace.activeNotePath)) {
+        await this.openFile(workspace.activeNotePath);
       }
     },
 

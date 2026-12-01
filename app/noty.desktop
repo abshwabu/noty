@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Noty
+Comment=Offline-first Markdown notes
+Exec=/home/abshewabu/.local/bin/noty
+Icon=noty
+Terminal=false
+Type=Application
+Categories=Office;Utility;

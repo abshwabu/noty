@@ -1,6 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useVaultStore } from '../stores/vault';
-import { createZipArchive, parseZipArchive, type ZipEntryInput } from './zipVault';
+import { useWorkspaceStore } from '../stores/workspace';
+import { createZipArchive, parseZipArchiveAsync, type ZipEntryInput } from './zipVault';
+
+const TEXT_EXTENSIONS = new Set([
+  'md', 'markdown', 'txt', 'json', 'css', 'canvas', 'base',
+  'yaml', 'yml', 'svg', 'csv', 'html', 'js', 'ts', 'xml', 'ini', 'toml',
+]);
+
+function isTextFilePath(path: string): boolean {
+  const ext = path.split('.').pop()?.toLowerCase() || '';
+  return TEXT_EXTENSIONS.has(ext);
+}
 
 /**
  * Returns the default app-private storage path for Android or fallback
@@ -54,39 +65,69 @@ export async function exportVaultToZip(): Promise<Blob> {
 }
 
 /**
- * Imports a ZIP file into the current vault, recreating all files and folders
+ * Imports a ZIP file into a new vault (or the current vault when requested),
+ * recreating all files and folders.
  */
 export async function importVaultFromZip(
-  zipData: Uint8Array | ArrayBuffer
+  zipData: Uint8Array | ArrayBuffer,
+  options: { openAsVault?: boolean; vaultName?: string } = {}
 ): Promise<{ importedCount: number }> {
   const vault = useVaultStore();
   const bytes = zipData instanceof Uint8Array ? zipData : new Uint8Array(zipData);
-  const entries = parseZipArchive(bytes);
+  if (options.openAsVault || !vault.hasActiveVault) {
+    const name = (options.vaultName || 'Imported Vault')
+      .replace(/\.zip$/i, '')
+      .replace(/[\\/:*?"<>|]/g, '-')
+      .trim() || 'Imported Vault';
+    await vault.createVault(name);
+  }
+  const entries = await parseZipArchiveAsync(bytes);
   let count = 0;
   const decoder = new TextDecoder('utf-8');
 
   for (const entry of entries) {
+    const safePath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!safePath || safePath.split('/').some((part) => part === '..')) continue;
     if (entry.isDir) {
-      const folderPath = entry.path.replace(/\/$/, '');
+      const folderPath = safePath.replace(/\/$/, '');
       if (folderPath) {
         await vault.createFolder('', folderPath);
       }
     } else {
-      const textContent = decoder.decode(entry.data);
       // Ensure parent directory exists
-      if (entry.path.includes('/')) {
-        const parentDir = entry.path.slice(0, entry.path.lastIndexOf('/'));
+      if (safePath.includes('/')) {
+        const parentDir = safePath.slice(0, safePath.lastIndexOf('/'));
         await vault.createFolder('', parentDir);
       }
-      await invoke('vault_write_file', {
-        relativePath: entry.path,
-        content: textContent,
-      });
+      if (isTextFilePath(safePath)) {
+        const textContent = decoder.decode(entry.data);
+        await invoke('vault_write_file', {
+          relativePath: safePath,
+          content: textContent,
+        });
+      } else {
+        await invoke('vault_write_binary', {
+          relativePath: safePath,
+          dataBytes: Array.from(entry.data),
+        });
+      }
       count++;
     }
   }
 
   await vault.refreshTree();
+
+  const workspace = useWorkspaceStore();
+  const firstNote =
+    vault.allFilePaths.find((p) => p.toLowerCase().endsWith('.md')) ||
+    vault.allFilePaths[0] ||
+    null;
+  await workspace.loadLayout(firstNote);
+  const noteToOpen = workspace.activeNotePath || firstNote;
+  if (noteToOpen && vault.allFilePaths.includes(noteToOpen)) {
+    await vault.openFile(noteToOpen);
+  }
+
   return { importedCount: count };
 }
 

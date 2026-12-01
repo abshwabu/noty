@@ -46,20 +46,30 @@ function createDefaultTab(path: string = 'Welcome.md'): WorkspaceTab {
   };
 }
 
-function createDefaultLeaf(tabPath: string = 'Welcome.md'): WorkspaceLeaf {
-  const initialTab = createDefaultTab(tabPath);
+function createDefaultLeaf(tabPath?: string | null): WorkspaceLeaf {
+  if (tabPath) {
+    const initialTab = createDefaultTab(tabPath);
+    return {
+      id: `leaf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      type: 'leaf',
+      tabs: [initialTab],
+      activeTabId: initialTab.id,
+      history: [tabPath],
+      historyIndex: 0,
+    };
+  }
   return {
     id: `leaf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     type: 'leaf',
-    tabs: [initialTab],
-    activeTabId: initialTab.id,
-    history: [tabPath],
-    historyIndex: 0,
+    tabs: [],
+    activeTabId: '',
+    history: [],
+    historyIndex: -1,
   };
 }
 
-function createDefaultLayout(): WorkspaceLayout {
-  const leaf = createDefaultLeaf();
+function createDefaultLayout(initialPath?: string | null): WorkspaceLayout {
+  const leaf = createDefaultLeaf(initialPath);
   return {
     leftSidebar: {
       collapsed: false,
@@ -132,7 +142,9 @@ export const useWorkspaceStore = defineStore('workspace', {
       return findParentSplitInNode(root, targetId);
     },
 
-    async loadLayout() {
+    async loadLayout(fallbackNotePath?: string | null) {
+      clearTimeout(saveDebounceTimer);
+      let initialPath: string | null = fallbackNotePath || null;
       try {
         const configStr = await invoke<string | null>('vault_read_config', {
           configName: 'workspace',
@@ -154,6 +166,10 @@ export const useWorkspaceStore = defineStore('workspace', {
                 this.layout.activeLeafId = all[0].id;
               }
             }
+            return;
+          }
+          if (parsed.active_file) {
+            initialPath = parsed.active_file;
           }
         }
       } catch (err) {
@@ -161,6 +177,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       } finally {
         this.isLoaded = true;
       }
+      this.layout = createDefaultLayout(initialPath);
     },
 
     triggerAutoSave() {

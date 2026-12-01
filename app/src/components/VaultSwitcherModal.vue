@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { useDeviceStore } from '../stores/device';
 import { useVaultStore } from '../stores/vault';
 import { exportVaultToZip, importVaultFromZip, triggerFileDownload } from '../services/vaultStorage';
 import {
@@ -16,6 +17,8 @@ import {
 } from 'lucide-vue-next';
 
 const store = useVaultStore();
+const device = useDeviceStore();
+const folderInput = ref<HTMLInputElement | null>(null);
 
 const newVaultName = ref('');
 const isCreating = ref(false);
@@ -29,7 +32,7 @@ async function handleZipUpload(e: Event) {
   zipStatus.value = 'Importing ZIP...';
   try {
     const arrayBuffer = await file.arrayBuffer();
-    const res = await importVaultFromZip(arrayBuffer);
+    const res = await importVaultFromZip(arrayBuffer, { openAsVault: true, vaultName: file.name });
     zipStatus.value = `Imported ${res.importedCount} files from ZIP!`;
     setTimeout(() => {
       zipStatus.value = null;
@@ -37,6 +40,26 @@ async function handleZipUpload(e: Event) {
     }, 1200);
   } catch (err: any) {
     zipStatus.value = `Import failed: ${err.message || String(err)}`;
+  } finally {
+    input.value = '';
+  }
+}
+
+async function handleFolderFiles(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  if (!files.length) return;
+  zipStatus.value = 'Opening folder as a vault...';
+  try {
+    const firstPath = files[0].webkitRelativePath || files[0].name;
+    const vaultName = firstPath.split('/')[0] || 'Imported Vault';
+    await store.importFilesAsVault(files, vaultName);
+    zipStatus.value = `Opened ${files.length} file(s) as a vault!`;
+    setTimeout(() => { zipStatus.value = null; store.showVaultSwitcher = false; }, 1200);
+  } catch (err: any) {
+    zipStatus.value = `Folder import failed: ${err.message || String(err)}`;
+  } finally {
+    input.value = '';
   }
 }
 
@@ -54,7 +77,9 @@ async function handleZipExport() {
 }
 
 async function handleOpenPicker() {
-  await store.pickAndOpenVault();
+  const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
+  if (device.isMobile || !isTauri) folderInput.value?.click();
+  else await store.pickAndOpenVault();
 }
 
 async function handleOpenRecent(path: string) {
@@ -165,7 +190,7 @@ function formatDate(timestamp: number): string {
               <span class="font-semibold block">Import Vault from ZIP</span>
               <span class="text-[10px] text-zinc-400">Restore or import notes</span>
             </div>
-            <input type="file" accept=".zip" class="hidden" @change="handleZipUpload" />
+            <input type="file" accept=".zip,application/zip" class="hidden" @change="handleZipUpload" />
           </label>
 
           <button
@@ -180,6 +205,7 @@ function formatDate(timestamp: number): string {
             </div>
           </button>
         </div>
+        <input ref="folderInput" type="file" webkitdirectory directory multiple class="hidden" @change="handleFolderFiles" />
 
         <!-- Status Notification -->
         <div v-if="zipStatus" class="p-2.5 rounded bg-purple-950/60 border border-purple-800 text-purple-300 text-xs text-center font-medium animate-in fade-in">

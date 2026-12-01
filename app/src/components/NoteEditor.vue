@@ -657,8 +657,8 @@ function initOrReconfigureCodeMirror() {
 
 // Watchers
 watch(
-  () => activePath.value,
-  (_newPath, oldPath) => {
+  () => [activePath.value, vault.currentVault?.path],
+  ([_newPath], [oldPath]) => {
     closeFindBar();
     if (oldPath && editorView) {
       setCachedEditorState(oldPath, editorView.state);

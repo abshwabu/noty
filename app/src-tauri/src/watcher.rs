@@ -1,9 +1,9 @@
-use crate::vault::{FileChangeEvent, VaultManager, APP_CONFIG_DIR_NAME, OBSIDIAN_DIR_NAME, TRASH_DIR_NAME};
+use crate::vault::{FileChangeEvent, VaultManager, APP_CONFIG_DIR_NAME, TRASH_DIR_NAME};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};

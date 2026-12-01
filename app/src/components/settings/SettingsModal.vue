@@ -27,7 +27,6 @@ import {
   Terminal,
   Server,
   ShieldCheck,
-  ExternalLink,
 } from 'lucide-vue-next';
 
 const settings = useSettingsStore();
@@ -186,20 +185,20 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-none"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 select-none"
     @click.self="settings.showSettingsModal = false"
   >
-    <div class="bg-[var(--background-primary)] border border-[var(--background-modifier-border)] w-full max-w-3xl h-[80vh] rounded-xl shadow-2xl flex overflow-hidden text-[var(--text-normal)]">
+    <div class="settings-panel bg-[var(--background-primary)] border border-[var(--background-modifier-border)] w-full max-w-3xl h-full sm:h-[80vh] rounded-none sm:rounded-xl shadow-2xl flex flex-col sm:flex-row overflow-hidden text-[var(--text-normal)]">
       <!-- Left Sidebar Sections -->
-      <aside class="w-52 bg-[var(--background-secondary)] border-r border-[var(--background-modifier-border)] p-3 flex flex-col justify-between shrink-0">
+      <aside class="w-full sm:w-52 bg-[var(--background-secondary)] border-b sm:border-b-0 sm:border-r border-[var(--background-modifier-border)] p-2 sm:p-3 flex sm:flex-col justify-between shrink-0 overflow-x-auto">
         <div>
           <div class="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider px-2 py-1 mb-2">
             Options
           </div>
-          <nav class="space-y-0.5 text-xs">
+          <nav class="flex sm:block gap-1 sm:space-y-0.5 text-xs min-w-max">
             <button
               @click="activeSection = 'editor'"
-              class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded transition-colors text-left"
+              class="flex items-center gap-2 px-2.5 py-2 sm:py-1.5 rounded transition-colors text-left whitespace-nowrap"
               :class="activeSection === 'editor' ? 'bg-[var(--interactive-accent)] text-white font-medium' : 'text-[var(--text-muted)] hover:text-[var(--text-normal)] hover:bg-[var(--background-modifier-hover)]'"
             >
               <FileCode class="w-4 h-4 shrink-0" />
@@ -264,9 +263,9 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
       </aside>
 
       <!-- Right Detail Content Panel -->
-      <main class="flex-1 flex flex-col overflow-hidden bg-[var(--background-primary)]">
+      <main class="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--background-primary)]">
         <!-- Top header with Close X button -->
-        <div class="h-12 px-6 border-b border-[var(--background-modifier-border)] flex items-center justify-between shrink-0">
+        <div class="h-12 px-4 sm:px-6 border-b border-[var(--background-modifier-border)] flex items-center justify-between shrink-0">
           <h2 class="text-sm font-semibold capitalize">{{ activeSection === 'files' ? 'Files & Links' : activeSection }}</h2>
           <button
             @click="settings.showSettingsModal = false"
@@ -276,7 +275,7 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
           </button>
         </div>
 
-        <div class="flex-1 overflow-y-auto p-6 space-y-6 text-xs">
+        <div class="settings-content flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 text-xs">
           <!-- 1. EDITOR SECTION -->
           <div v-if="activeSection === 'editor'" class="space-y-4">
             <div class="flex items-center justify-between py-2 border-b border-[var(--background-modifier-border)]">
@@ -1208,3 +1207,18 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
     </div>
   </div>
 </template>
+
+<style>
+@media (max-width: 639px) {
+  .settings-panel .settings-content .items-center.justify-between {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .settings-panel .settings-content input,
+  .settings-panel .settings-content select,
+  .settings-panel .settings-content textarea {
+    max-width: 100%;
+  }
+}
+</style>

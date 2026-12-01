@@ -32,7 +32,7 @@ export function setupBrowserMockBackend() {
     },
   ];
 
-  const filesMap = new Map<string, string>([
+  let filesMap = new Map<string, string>([
     [
       'Welcome.md',
       `---
@@ -121,6 +121,33 @@ flowchart LR
     sort_by: 'name-asc',
   };
 
+  const vaultStates = new Map<string, { files: Map<string, string>; workspaceConfig: any }>([
+    [
+      currentVault.path,
+      {
+        files: filesMap,
+        workspaceConfig,
+      },
+    ],
+  ]);
+
+  function switchMockVaultState(vaultPath: string, createFresh: boolean) {
+    if (createFresh || !vaultStates.has(vaultPath)) {
+      const freshState = {
+        files: new Map<string, string>(),
+        workspaceConfig: {
+          collapsed_folders: [],
+          active_file: null,
+          sort_by: 'name-asc',
+        },
+      };
+      vaultStates.set(vaultPath, freshState);
+    }
+    const state = vaultStates.get(vaultPath)!;
+    filesMap = state.files;
+    workspaceConfig = state.workspaceConfig;
+  }
+
   let mockLastSyncedAt = Math.floor(Date.now() / 1000) - 300;
 
   mockIPC((cmd, args: any) => {
@@ -143,6 +170,7 @@ flowchart LR
       case 'vault_open': {
         const path = args.path || '/home/user/Documents/Default Vault';
         const name = path.split('/').pop() || 'Vault';
+        switchMockVaultState(path, false);
         currentVault = {
           name,
           path,
@@ -156,9 +184,11 @@ flowchart LR
 
       case 'vault_create': {
         const name = args.name;
+        const path = `/home/user/Documents/${name}`;
+        switchMockVaultState(path, true);
         currentVault = {
           name,
-          path: `/home/user/Documents/${name}`,
+          path,
           has_obsidian: false,
         };
         recentVaults.unshift({
@@ -240,7 +270,13 @@ flowchart LR
       }
 
       case 'vault_write_binary': {
-        filesMap.set(args.relativePath, `[binary file: ${args.dataBytes?.length || 0} bytes]`);
+        const ext = String(args.relativePath || '').split('.').pop()?.toLowerCase() || '';
+        const textExts = new Set(['md', 'markdown', 'txt', 'json', 'css', 'canvas', 'base', 'yaml', 'yml', 'svg', 'csv', 'html', 'js', 'ts']);
+        if (textExts.has(ext) && Array.isArray(args.dataBytes)) {
+          filesMap.set(args.relativePath, new TextDecoder('utf-8').decode(new Uint8Array(args.dataBytes)));
+        } else {
+          filesMap.set(args.relativePath, `[binary file: ${args.dataBytes?.length || 0} bytes]`);
+        }
         return true;
       }
 
@@ -316,6 +352,8 @@ flowchart LR
       case 'vault_write_config':
         try {
           workspaceConfig = JSON.parse(args.content);
+          const state = vaultStates.get(currentVault.path);
+          if (state) state.workspaceConfig = workspaceConfig;
         } catch {}
         return true;
 

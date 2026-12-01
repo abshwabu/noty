@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   FileText,
   CheckCircle,
-  Copy,
   ArrowRightLeft,
 } from 'lucide-vue-next';
 
