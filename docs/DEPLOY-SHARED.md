@@ -109,3 +109,15 @@ Uploads are resumable and chunked. A 200 MB attachment is split into requests ra
 ## Privacy summary
 
 See [PRIVACY.md](PRIVACY.md) for the complete storage model. In E2EE mode, filenames are opaque path IDs and file bodies are ciphertext. The relay permanently retains account/device records, vault metadata, file metadata, change cursors, and sync history; ciphertext blobs remain only until all active devices acknowledge them or their TTL expires.
+
+## Public website and releases
+
+Build the public CSS locally before uploading (Node is not needed on the host):
+
+    cd server
+    npm install
+    npm run build
+
+Upload public/build and public/images. In /admin, publish releases from Releases with a platform, semantic version, changelog, checksum, and either an uploaded file or HTTPS external URL. Use external_url for large APKs when upload_max_filesize or post_max_size is too small.
+
+Check PHP upload limits and any proxy request limit. If symlinks are supported, run php artisan storage:link. If they are blocked, the download controller streams release files directly without exposing the storage directory. Keep uploaded files under the releases/ storage directory.

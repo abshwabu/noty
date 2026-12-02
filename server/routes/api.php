@@ -1,9 +1,11 @@
 <?php
 use App\Http\Controllers\SyncController;
+use App\Http\Controllers\AppUpdateController;
 use Illuminate\Support\Facades\Route;
 Route::middleware('sync.maintenance')->group(function () {
 Route::get('/health', [SyncController::class, 'health']);
 Route::get('/config', [SyncController::class, 'config']);
+Route::get('/app/latest', [AppUpdateController::class, 'latest'])->middleware('throttle:30,1');
 Route::post('/register', [SyncController::class, 'register'])->middleware('throttle:10,1');
 Route::post('/login', [SyncController::class, 'login'])->middleware('throttle:20,1');
 Route::middleware('auth:sanctum')->group(function () {

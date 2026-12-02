@@ -1,0 +1,2 @@
+@extends('layouts.public')
+@section('content')<section class="mx-auto max-w-3xl px-6 py-24"><p class="text-sm uppercase tracking-[0.18em] text-amber-700">Not found</p><h1 class="mt-4 text-5xl font-semibold">That page wandered off.</h1><p class="mt-5 text-lg text-stone-600 dark:text-stone-300">The link may be old, unpublished, or mistyped.</p><a class="mt-8 inline-block rounded-xl bg-stone-900 px-5 py-3 text-stone-50 dark:bg-stone-100 dark:text-stone-900" href="/">Back home</a></section>@endsection

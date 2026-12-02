@@ -1,0 +1,2 @@
+@extends('layouts.public')
+@section('content')<section class="mx-auto max-w-3xl px-6 py-24"><p class="text-sm uppercase tracking-[0.18em] text-amber-700">Temporarily offline</p><h1 class="mt-4 text-5xl font-semibold">The relay is taking a short break.</h1><p class="mt-5 text-lg text-stone-600 dark:text-stone-300">Please try again in a moment. Your local notes are unaffected.</p></section>@endsection

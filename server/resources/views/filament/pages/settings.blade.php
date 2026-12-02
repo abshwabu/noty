@@ -8,7 +8,7 @@
                 <x-filament::input.wrapper label="Inactive device window (days)"><x-filament::input wire:model="inactive_device_days" type="number" min="1" /></x-filament::input.wrapper>
                 <x-filament::input.wrapper label="Sync history retention (days)"><x-filament::input wire:model="sync_history_days" type="number" min="1" /></x-filament::input.wrapper>
             </div>
-            <div class="mt-6 space-y-4"><x-filament::input.checkbox wire:model="maintenance_mode" label="Maintenance mode: pause the sync API with a friendly 503 response" /><x-filament::input.checkbox wire:model="show_landing_page" label="Show public landing page" /></div>
+            <div class="mt-6 space-y-4"><x-filament::input.checkbox wire:model="maintenance_mode" label="Maintenance mode: pause the sync API with a friendly 503 response" /><x-filament::input.checkbox wire:model="public_landing_enabled" label="Show public landing page" /></div>
         </x-filament::section>
         <x-filament::button type="submit">Save settings</x-filament::button>
     </form>

@@ -44,6 +44,7 @@ class AdminPanelProvider extends PanelProvider
                 \App\Filament\Widgets\RelayOverview::class,
                 \App\Filament\Widgets\SyncSessionsChart::class,
                 \App\Filament\Widgets\TopStorageUsers::class,
+                \App\Filament\Widgets\PublicDownloads::class,
             ])
             ->middleware([
                 EncryptCookies::class,
