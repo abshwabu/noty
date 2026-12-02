@@ -1,0 +1,1 @@
+<?php namespace App\Console\Commands; use Illuminate\Console\Command; use Illuminate\Support\Facades\DB; class SyncSetQuota extends Command { protected $signature='sync:set-quota {user} {mb}'; public function handle(){DB::table('users')->where('id',$this->argument('user'))->orWhere('email',$this->argument('user'))->update(['quota_bytes'=>(int)$this->argument('mb')*1048576]);}}

@@ -82,6 +82,7 @@ describe('Sync Client Store', () => {
     // Setting timer
     const setIntervalSpy = vi.spyOn(window, 'setInterval');
     store.config.auto_sync_minutes = 5;
+    store.config.server_url = 'https://sync.example.test';
     store.config.token = 'mock_tok';
     store.config.vault_id = 'vlt_1';
     store.setupAutoSyncTimer();

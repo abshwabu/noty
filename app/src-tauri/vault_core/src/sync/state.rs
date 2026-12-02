@@ -6,9 +6,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+fn default_true() -> bool { true }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncConfig {
     pub server_url: String,
+    #[serde(default)]
     pub token: String,
     pub device_id: String,
     pub device_name: String,
@@ -17,6 +20,10 @@ pub struct SyncConfig {
     pub e2ee_passphrase: Option<String>,
     pub auto_sync_minutes: i64, // 0 = disabled
     pub auto_sync_on_open: bool,
+    #[serde(default)]
+    pub check_remote_on_open: bool,
+    #[serde(default = "default_true")]
+    pub e2ee_enabled: bool,
     pub excluded_patterns: Vec<String>,
     pub last_synced_at: Option<i64>,
     pub last_cursor: i64,
@@ -34,6 +41,8 @@ impl Default for SyncConfig {
             e2ee_passphrase: None,
             auto_sync_minutes: 0, // Disabled by default
             auto_sync_on_open: false,
+            check_remote_on_open: false,
+            e2ee_enabled: true,
             excluded_patterns: vec![],
             last_synced_at: None,
             last_cursor: 0,
@@ -79,6 +88,7 @@ pub struct SyncLog {
 #[derive(Clone)]
 pub struct SyncStateStore {
     conn: Arc<Mutex<Connection>>,
+    runtime_token: Arc<Mutex<Option<String>>>,
 }
 
 impl SyncStateStore {
@@ -139,8 +149,11 @@ impl SyncStateStore {
 
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            runtime_token: Arc::new(Mutex::new(None)),
         })
     }
+
+    pub fn set_runtime_token(&self, token: String) { *self.runtime_token.lock().unwrap() = Some(token); }
 
     pub fn get_config(&self) -> Result<SyncConfig, String> {
         let conn = self.conn.lock().unwrap();
@@ -160,7 +173,7 @@ impl SyncStateStore {
         for r in rows.flatten() {
             match r.0.as_str() {
                 "server_url" => config.server_url = r.1,
-                "token" => config.token = r.1,
+                // Legacy token rows are ignored. Tokens live in the OS keystore.
                 "device_id" => config.device_id = r.1,
                 "device_name" => config.device_name = r.1,
                 "vault_id" => config.vault_id = r.1,
@@ -170,6 +183,8 @@ impl SyncStateStore {
                 }
                 "auto_sync_minutes" => config.auto_sync_minutes = r.1.parse().unwrap_or(0),
                 "auto_sync_on_open" => config.auto_sync_on_open = r.1 == "true",
+                "check_remote_on_open" => config.check_remote_on_open = r.1 == "true",
+                "e2ee_enabled" => config.e2ee_enabled = r.1 != "false",
                 "excluded_patterns" => {
                     config.excluded_patterns =
                         serde_json::from_str(&r.1).unwrap_or_default()
@@ -180,6 +195,7 @@ impl SyncStateStore {
             }
         }
 
+        if let Some(token) = self.runtime_token.lock().unwrap().clone() { config.token = token; }
         Ok(config)
     }
 
@@ -191,7 +207,6 @@ impl SyncStateStore {
 
         let pairs = [
             ("server_url", config.server_url.clone()),
-            ("token", config.token.clone()),
             ("device_id", config.device_id.clone()),
             ("device_name", config.device_name.clone()),
             ("vault_id", config.vault_id.clone()),
@@ -211,6 +226,14 @@ impl SyncStateStore {
                 } else {
                     "false".to_string()
                 },
+            ),
+            (
+                "check_remote_on_open",
+                if config.check_remote_on_open { "true".to_string() } else { "false".to_string() },
+            ),
+            (
+                "e2ee_enabled",
+                if config.e2ee_enabled { "true".to_string() } else { "false".to_string() },
             ),
             (
                 "excluded_patterns",

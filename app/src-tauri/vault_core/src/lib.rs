@@ -131,7 +131,10 @@ impl VaultManager {
 
     pub fn sync_engine(&self) -> Result<sync::SyncEngine, String> {
         let vault_path = self.get_current_vault_path()?;
-        sync::SyncEngine::new(vault_path)
+        let state_path = self.recent_vaults_file.parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("sync-state.sqlite");
+        sync::SyncEngine::new_with_state(vault_path, state_path)
     }
 
     pub fn set_current_vault(&self, path: PathBuf) -> Result<VaultInfo, String> {

@@ -12,6 +12,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
@@ -65,6 +73,54 @@ class MainActivity : TauriActivity() {
       runOnUiThread {
         pickFolderLauncher.launch(null)
       }
+    }
+
+    @JavascriptInterface
+    fun saveSyncToken(token: String) {
+      try {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias = "NotySyncToken"
+        if (!keyStore.containsAlias(alias)) {
+          val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+          generator.init(
+            KeyGenParameterSpec.Builder(
+              alias,
+              KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+              .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+              .build(),
+          )
+          generator.generateKey()
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        cipher.init(Cipher.ENCRYPT_MODE, keyStore.getKey(alias, null), GCMParameterSpec(128, iv))
+        val ciphertext = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        getSharedPreferences("noty_secure", MODE_PRIVATE).edit()
+          .putString("sync_token_iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+          .putString("sync_token_ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+          .apply()
+      } catch (_: Exception) {}
+    }
+
+    @JavascriptInterface
+    fun getSyncToken(): String {
+      return try {
+        val prefs = getSharedPreferences("noty_secure", MODE_PRIVATE)
+        val iv = Base64.decode(prefs.getString("sync_token_iv", "") ?: "", Base64.NO_WRAP)
+        val ciphertext = Base64.decode(prefs.getString("sync_token_ciphertext", "") ?: "", Base64.NO_WRAP)
+        if (iv.isEmpty() || ciphertext.isEmpty()) return ""
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keyStore.getKey("NotySyncToken", null), GCMParameterSpec(128, iv))
+        String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+      } catch (_: Exception) { "" }
+    }
+
+    @JavascriptInterface
+    fun clearSyncToken() {
+      getSharedPreferences("noty_secure", MODE_PRIVATE).edit()
+        .remove("sync_token_iv").remove("sync_token_ciphertext").apply()
     }
   }
 

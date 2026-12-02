@@ -1,0 +1,1 @@
+<?php namespace App\Console\Commands; use Illuminate\Console\Command; use Illuminate\Support\Facades\DB; class SyncUsers extends Command { protected $signature='sync:users'; public function handle(){DB::table('users')->orderBy('created_at')->get()->each(fn($u)=>$this->line($u->id.' '.$u->email.' quota='.$u->quota_bytes));}}

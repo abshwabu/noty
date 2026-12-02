@@ -1,0 +1,1 @@
+<?php namespace App\Console\Commands; use Illuminate\Console\Command; use Illuminate\Support\Facades\DB; class SyncPrune extends Command { protected $signature='sync:prune'; public function handle(){DB::table('sync_sessions')->where('created_at','<',now()->subDays(config('sync.sync_history_days')))->delete(); DB::statement('PRAGMA optimize'); DB::statement('VACUUM');}}

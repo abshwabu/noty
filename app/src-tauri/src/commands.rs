@@ -1,5 +1,6 @@
 use crate::vault::db::{BacklinksResult, GraphData, HeadingItem, OutgoingLinkItem, TagCountItem};
-use crate::vault::sync::client::{LoginResponse, RemoteVault, SyncClient};
+use crate::vault::sync::client::{LoginResponse, RemoteVault, ServerConfig, SyncClient};
+use keyring::Entry;
 use crate::vault::sync::state::{SyncConfig, SyncConflict, SyncLog};
 use crate::vault::sync::SyncSummary;
 use crate::vault::{
@@ -384,14 +385,29 @@ pub struct SyncStatusResponse {
 #[tauri::command]
 pub async fn sync_get_config(state: State<'_, AppState>) -> Result<SyncConfig, String> {
     let engine = state.vault_manager.sync_engine()?;
-    engine.state().get_config()
+    let mut config = engine.state().get_config()?;
+    if !config.device_id.is_empty() {
+        if let Ok(entry) = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)) {
+            config.token = entry.get_password().unwrap_or_default();
+        }
+    }
+    Ok(config)
 }
 
 #[tauri::command]
 pub async fn sync_save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
     let engine = state.vault_manager.sync_engine()?;
-    engine.state().save_config(&config)
+    if !config.token.is_empty() { engine.state().set_runtime_token(config.token.clone()); }
+    if !config.token.is_empty() && !config.device_id.is_empty() {
+        Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)).map_err(|e| e.to_string())?.set_password(&config.token).map_err(|e| e.to_string())?;
+    }
+    let mut persisted = config;
+    persisted.token.clear();
+    engine.state().save_config(&persisted)
 }
+
+#[tauri::command]
+pub async fn sync_test_server(server_url: String) -> Result<ServerConfig, String> { SyncClient::test_server(&server_url) }
 
 #[tauri::command]
 pub async fn sync_login(
@@ -400,7 +416,16 @@ pub async fn sync_login(
     password: String,
     device_name: String,
 ) -> Result<LoginResponse, String> {
-    SyncClient::login(&server_url, &username, &password, &device_name)
+    let response = SyncClient::login(&server_url, &username, &password, &device_name)?;
+    Entry::new("com.noty.app", &format!("sync-token-{}", response.device.id)).map_err(|e| e.to_string())?.set_password(&response.token).map_err(|e| e.to_string())?;
+    Ok(response)
+}
+
+#[tauri::command]
+pub async fn sync_register(server_url: String, email: String, password: String, device_name: String, invite_code: Option<String>) -> Result<LoginResponse, String> {
+    let response = SyncClient::register(&server_url, &email, &password, &device_name, invite_code.as_deref())?;
+    Entry::new("com.noty.app", &format!("sync-token-{}", response.device.id)).map_err(|e| e.to_string())?.set_password(&response.token).map_err(|e| e.to_string())?;
+    Ok(response)
 }
 
 #[tauri::command]
@@ -420,10 +445,40 @@ pub async fn sync_create_vault(
 }
 
 #[tauri::command]
-pub async fn sync_now(state: State<'_, AppState>) -> Result<SyncSummary, String> {
+pub async fn sync_now(token: Option<String>, state: State<'_, AppState>) -> Result<SyncSummary, String> {
     let engine = state.vault_manager.sync_engine()?;
+    let mut config = engine.state().get_config()?;
+    if let Some(token) = token.filter(|value| !value.is_empty()) { engine.state().set_runtime_token(token); }
+    else if config.token.is_empty() && !config.device_id.is_empty() { config.token = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)).map_err(|e| e.to_string())?.get_password().unwrap_or_default(); engine.state().set_runtime_token(config.token.clone()); }
+    if config.token.is_empty() { return Err("Sync is off. Connect an account in Settings > Sync first.".into()); }
     engine.sync()
 }
+
+#[tauri::command]
+pub async fn sync_check_remote(token: Option<String>, state: State<'_, AppState>) -> Result<bool, String> {
+    let engine = state.vault_manager.sync_engine()?;
+    let mut config = engine.state().get_config()?;
+    if let Some(token) = token.filter(|value| !value.is_empty()) { config.token = token; }
+    if config.token.is_empty() && !config.device_id.is_empty() { config.token = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)).map_err(|e| e.to_string())?.get_password().unwrap_or_default(); }
+    if config.token.is_empty() || config.vault_id.is_empty() { return Ok(false); }
+    let client = SyncClient::new(config.server_url, config.token);
+    let manifest = client.get_manifest_limit(&config.vault_id, config.last_cursor, 0)?;
+    Ok(manifest.cursor > config.last_cursor)
+}
+
+#[tauri::command]
+pub async fn sync_logout(server_url: String, token: String, state: State<'_, AppState>) -> Result<(), String> {
+    if !token.is_empty() { SyncClient::new(server_url, token).logout()?; }
+    let engine = state.vault_manager.sync_engine()?; let config = engine.state().get_config()?;
+    if !config.device_id.is_empty() { let _ = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)).and_then(|e| e.delete_credential()); }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sync_delete_account(server_url: String, token: String) -> Result<(), String> { SyncClient::new(server_url, token).delete_account() }
+
+#[tauri::command]
+pub async fn sync_history(server_url: String, token: String, vault: String) -> Result<Vec<serde_json::Value>, String> { SyncClient::new(server_url, token).history(&vault) }
 
 #[tauri::command]
 pub async fn sync_upload_vault(vault_id: String, state: State<'_, AppState>) -> Result<SyncSummary, String> {

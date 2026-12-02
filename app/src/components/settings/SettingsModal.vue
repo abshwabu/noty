@@ -6,6 +6,7 @@ import { usePluginsStore } from '../../stores/plugins';
 import { useWorkspaceStore } from '../../stores/workspace';
 import { useSyncStore } from '../../stores/sync';
 import ConflictModal from '../sync/ConflictModal.vue';
+import SyncSetupModal from './SyncSetupModal.vue';
 import {
   X,
   FileCode,
@@ -877,6 +878,11 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
 
           <!-- 6. SYNC SECTION -->
           <div v-else-if="activeSection === 'sync'" class="space-y-6">
+            <SyncSetupModal v-if="syncStore.setupOpen" />
+            <div v-if="!syncStore.isConfigured" class="flex items-center justify-between rounded-lg border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] p-4">
+              <div><div class="flex items-center gap-2 text-sm font-semibold"><Cloud class="h-4 w-4 text-[var(--text-muted)]" />Sync is off</div><p class="mt-1 text-xs text-[var(--text-muted)]">Noty is fully offline. Connect an account only when you choose to sync.</p></div>
+              <button class="rounded-md bg-[var(--interactive-accent)] px-3 py-2 text-xs font-medium text-white" @click="syncStore.beginSetup()">Enable sync</button>
+            </div>
             <!-- Sync Feedback Banner -->
             <div
               v-if="syncFeedback"
@@ -905,6 +911,11 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
               >
                 Resolve Conflicts
               </button>
+            </div>
+
+            <div v-if="syncStore.waitingForBlobs > 0" class="flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-400/10 p-3 text-xs text-sky-200">
+              <Cloud class="h-4 w-4 shrink-0 text-sky-300" />
+              Waiting for another device to sync ({{ syncStore.waitingForBlobs }} file{{ syncStore.waitingForBlobs === 1 ? '' : 's' }})
             </div>
 
             <!-- Sync Controls & Status -->
@@ -956,7 +967,7 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
             </div>
 
             <!-- Server Connection & Account -->
-            <div class="p-4 rounded-lg bg-[var(--background-secondary)] border border-[var(--background-modifier-border)] space-y-3">
+            <div v-if="syncStore.isConfigured" class="p-4 rounded-lg bg-[var(--background-secondary)] border border-[var(--background-modifier-border)] space-y-3">
               <h3 class="font-semibold text-sm flex items-center gap-2 text-[var(--text-normal)]">
                 <Server class="w-4 h-4 text-blue-400" />
                 <span>Server & Account</span>
@@ -1111,16 +1122,21 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
 
               <div class="flex items-center justify-between py-2">
                 <div>
-                  <div class="font-medium">Sync on application open</div>
-                  <div class="text-[var(--text-muted)] text-[11px]">Automatically check and pull changes when Noty launches.</div>
+                  <div class="font-medium">Check for remote changes on app open</div>
+                  <div class="text-[var(--text-muted)] text-[11px]">Make one cheap manifest check when Noty launches.</div>
                 </div>
                 <input
-                  v-model="syncStore.config.auto_sync_on_open"
+                  v-model="syncStore.config.check_remote_on_open"
                   @change="syncStore.saveConfig()"
                   type="checkbox"
                   class="w-4 h-4 accent-[var(--interactive-accent)] rounded"
                 />
               </div>
+            </div>
+
+            <div v-if="syncStore.isConfigured" class="flex items-center justify-between rounded-lg border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] p-4">
+              <div><div class="text-sm font-semibold">Account controls</div><div class="mt-1 text-[11px] text-[var(--text-muted)]">Signing out never removes local notes. Deleting server data cannot be undone.</div></div>
+              <div class="flex gap-2"><button class="rounded-md border border-[var(--background-modifier-border)] px-3 py-2 text-xs" @click="syncStore.signOut()">Sign out</button><button class="rounded-md border border-rose-400/40 px-3 py-2 text-xs text-rose-300" @click="syncStore.deleteServerData()">Delete my server data</button></div>
             </div>
 
             <!-- Selective Sync Details -->
@@ -1132,6 +1148,15 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
               <p class="text-[11px] text-[var(--text-muted)] leading-relaxed">
                 By default, internal metadata and local workspace settings (<code class="text-[var(--text-accent)]">workspace.json</code>, <code class="text-[var(--text-accent)]">appearance.json</code>, <code class="text-[var(--text-accent)]">.git/</code>, <code class="text-[var(--text-accent)]">.trash/</code>) are kept device-local and ignored by the sync engine.
               </p>
+              <label class="block text-[11px] text-[var(--text-muted)]">Additional folders or file types to exclude (comma separated)
+                <input :value="syncStore.config.excluded_patterns.join(', ')" @change="(e: any) => { syncStore.config.excluded_patterns = e.target.value.split(',').map((x: string) => x.trim()).filter(Boolean); syncStore.saveConfig(); }" class="mt-1.5 w-full rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-primary)] px-2.5 py-1.5 text-xs" placeholder="private/, *.pdf" />
+              </label>
+            </div>
+
+            <div v-if="syncStore.isConfigured" class="rounded-lg border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] p-4">
+              <div class="mb-3 flex items-center justify-between"><div><h3 class="text-sm font-semibold">Sync history</h3><p class="text-[11px] text-[var(--text-muted)]">Your recent relay sessions.</p></div><button class="text-[11px] text-[var(--text-accent)] hover:underline" @click="syncStore.fetchHistory()">Refresh</button></div>
+              <div v-if="syncStore.history.length === 0" class="text-xs italic text-[var(--text-faint)]">No sync sessions recorded yet.</div>
+              <div v-for="item in syncStore.history.slice(0, 5)" :key="item.id" class="flex items-center justify-between border-t border-[var(--background-modifier-border)] py-2 text-[11px]"><span>{{ new Date(item.started_at).toLocaleString() }}</span><span :class="item.status === 'error' ? 'text-rose-300' : 'text-emerald-300'">{{ item.status }} · {{ item.files_pushed }} up / {{ item.files_pulled }} down</span></div>
             </div>
 
             <!-- Live Sync Activity Logs -->

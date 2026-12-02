@@ -1,377 +1,47 @@
-// HTTP Sync Server API Client
-
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoginResponse {
-    pub token: String,
-    pub device: DeviceInfo,
-    pub user: UserInfo,
+fn null_to_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeviceInfo {
-    pub id: String,
-    pub name: String,
-}
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct LoginResponse { pub token: String, pub device: DeviceInfo, pub user: UserInfo }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct DeviceInfo { pub id: String, pub name: String }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct UserInfo { pub id: String, #[serde(default)] pub email: String, #[serde(default)] pub name: String }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct RemoteVault { pub id: String, pub name: String, #[serde(default)] pub e2ee: bool, pub key_check: Option<String> }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct RemoteManifestItem { #[serde(alias="path_id")] pub path: String, #[serde(default, deserialize_with="null_to_empty")] pub hash: String, pub size: i64, #[serde(default)] pub mtime: i64, pub version: i64, pub deleted: bool }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct RemoteManifestResponse { #[serde(alias="next_cursor")] pub cursor: i64, #[serde(default, alias="changes")] pub items: Option<Vec<RemoteManifestItem>>, #[serde(default)] pub has_more: bool, #[serde(default)] pub total_notes: i64 }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct PushChangeItem { #[serde(rename="path_id")] pub path: String, pub hash: String, pub size: i64, #[serde(default)] pub mtime: i64, pub base_version: i64, pub deleted: bool }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct PushResultItem { pub path: String, pub status: String, pub version: i64, pub server_hash: Option<String>, pub server_mtime: Option<i64> }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct PushResponse { pub results: Vec<PushResultItem>, pub new_cursor: i64 }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct BlobResponse { pub hash: String, pub size: i64 }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct ServerConfig { pub max_chunk_bytes: usize, pub blob_ttl_days: i64, pub registration_mode: String, pub server_version: String }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserInfo {
-    pub id: String,
-    pub username: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RemoteVault {
-    pub id: String,
-    pub name: String,
-    pub version_retention_days: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RemoteManifestItem {
-    pub path: String,
-    pub hash: String,
-    pub size: i64,
-    pub mtime: i64,
-    pub version: i64,
-    pub deleted: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RemoteManifestResponse {
-    pub cursor: i64,
-    pub items: Option<Vec<RemoteManifestItem>>,
-    #[serde(default)]
-    pub has_more: bool,
-    #[serde(default)]
-    pub total_notes: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PushChangeItem {
-    pub path: String,
-    pub hash: String,
-    pub size: i64,
-    pub mtime: i64,
-    pub base_version: i64,
-    pub deleted: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PushResultItem {
-    pub path: String,
-    pub status: String, // "applied", "conflict", "skipped"
-    pub version: i64,
-    pub server_hash: Option<String>,
-    pub server_mtime: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PushResponse {
-    pub results: Vec<PushResultItem>,
-    pub new_cursor: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BlobResponse {
-    pub hash: String,
-    pub size: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct AssembleChunkRequest {
-    upload_id: String,
-    total_chunks: usize,
-    expected_hash: String,
-}
-
-pub struct SyncClient {
-    client: reqwest::blocking::Client,
-    server_url: String,
-    token: String,
-}
-
+pub struct SyncClient { client: reqwest::blocking::Client, server_url: String, token: String }
 impl SyncClient {
-    pub fn new(server_url: String, token: String) -> Self {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| reqwest::blocking::Client::new());
-
-        let clean_url = server_url.trim_end_matches('/').to_string();
-
-        Self {
-            client,
-            server_url: clean_url,
-            token,
-        }
-    }
-
-    fn retry<T, F>(&self, mut operation: F) -> Result<T, String>
-    where
-        F: FnMut() -> Result<T, String>,
-    {
-        let mut attempts = 0;
-        let mut delay = Duration::from_millis(150);
-
-        loop {
-            match operation() {
-                Ok(val) => return Ok(val),
-                Err(e) => {
-                    attempts += 1;
-                    if attempts >= 3 {
-                        return Err(e);
-                    }
-                    std::thread::sleep(delay);
-                    delay *= 2; // Exponential backoff
-                }
-            }
-        }
-    }
-
-    pub fn health(&self) -> Result<bool, String> {
-        let url = format!("{}/healthz", self.server_url);
-        let resp = self
-            .client
-            .get(&url)
-            .send()
-            .map_err(|e| format!("Server connectivity check failed: {}", e))?;
-        Ok(resp.status().is_success())
-    }
-
-    pub fn login(
-        server_url: &str,
-        username: &str,
-        password: &str,
-        device_name: &str,
-    ) -> Result<LoginResponse, String> {
-        let clean_url = server_url.trim_end_matches('/');
-        let url = format!("{}/api/v1/auth/login", clean_url);
-        let client = reqwest::blocking::Client::new();
-
-        let payload = serde_json::json!({
-            "username": username,
-            "password": password,
-            "device_name": device_name,
-        });
-
-        let resp = client
-            .post(&url)
-            .json(&payload)
-            .send()
-            .map_err(|e| format!("Login network error: {}", e))?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().unwrap_or_default();
-            return Err(format!("Login failed ({}): {}", status, text));
-        }
-
-        resp.json::<LoginResponse>()
-            .map_err(|e| format!("Invalid login response from server: {}", e))
-    }
-
-    pub fn list_vaults(&self) -> Result<Vec<RemoteVault>, String> {
-        self.retry(|| {
-            let url = format!("{}/api/v1/vaults", self.server_url);
-            let resp = self
-                .client
-                .get(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .send()
-                .map_err(|e| format!("Failed to list vaults: {}", e))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Server returned error: {}", resp.status()));
-            }
-
-            resp.json::<Vec<RemoteVault>>()
-                .map_err(|e| format!("Failed to parse vaults response: {}", e))
-        })
-    }
-
-    pub fn create_vault(&self, name: &str) -> Result<RemoteVault, String> {
-        self.retry(|| {
-            let url = format!("{}/api/v1/vaults", self.server_url);
-            let payload = serde_json::json!({ "name": name, "version_retention_days": 30 });
-
-            let resp = self
-                .client
-                .post(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .json(&payload)
-                .send()
-                .map_err(|e| format!("Failed to create vault: {}", e))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Server rejected vault creation: {}", resp.status()));
-            }
-
-            resp.json::<RemoteVault>()
-                .map_err(|e| format!("Failed to parse created vault: {}", e))
-        })
-    }
-
-    pub fn get_manifest(
-        &self,
-        vault_id: &str,
-        since_cursor: i64,
-    ) -> Result<RemoteManifestResponse, String> {
-        self.retry(|| {
-            let url = format!(
-                "{}/api/v1/vaults/{}/manifest?since={}&limit=1000",
-                self.server_url, vault_id, since_cursor
-            );
-            let resp = self
-                .client
-                .get(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .send()
-                .map_err(|e| format!("Failed to fetch manifest: {}", e))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Manifest pull error: {}", resp.status()));
-            }
-
-            resp.json::<RemoteManifestResponse>()
-                .map_err(|e| format!("Failed to parse manifest: {}", e))
-        })
-    }
-
-    pub fn push(
-        &self,
-        vault_id: &str,
-        changes: Vec<PushChangeItem>,
-    ) -> Result<PushResponse, String> {
-        if changes.is_empty() {
-            return Ok(PushResponse {
-                results: vec![],
-                new_cursor: 0,
-            });
-        }
-
-        self.retry(|| {
-            let url = format!("{}/api/v1/vaults/{}/push", self.server_url, vault_id);
-            let resp = self
-                .client
-                .post(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .json(&changes)
-                .send()
-                .map_err(|e| format!("Failed to push changes: {}", e))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Push rejected by server: {}", resp.status()));
-            }
-
-            resp.json::<PushResponse>()
-                .map_err(|e| format!("Failed to parse push response: {}", e))
-        })
-    }
-
-    pub fn get_blob(&self, hash: &str) -> Result<Vec<u8>, String> {
-        self.retry(|| {
-            let url = format!("{}/api/v1/blobs/{}", self.server_url, hash);
-            let resp = self
-                .client
-                .get(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .send()
-                .map_err(|e| format!("Failed to download blob {}: {}", hash, e))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Blob fetch failed: {}", resp.status()));
-            }
-
-            resp.bytes()
-                .map(|b| b.to_vec())
-                .map_err(|e| format!("Failed to read blob body: {}", e))
-        })
-    }
-
-    pub fn put_blob(&self, data: &[u8]) -> Result<BlobResponse, String> {
-        // If larger than 5MB, upload in chunks
-        const CHUNK_SIZE: usize = 2 * 1024 * 1024; // 2MB
-        if data.len() > 5 * 1024 * 1024 {
-            return self.put_blob_chunked(data, CHUNK_SIZE);
-        }
-
-        self.retry(|| {
-            let url = format!("{}/api/v1/blobs", self.server_url);
-            let resp = self
-                .client
-                .post(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .header("Content-Type", "application/octet-stream")
-                .body(data.to_vec())
-                .send()
-                .map_err(|e| format!("Failed to upload blob: {}", e))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Blob upload failed: {}", resp.status()));
-            }
-
-            resp.json::<BlobResponse>()
-                .map_err(|e| format!("Failed to parse blob response: {}", e))
-        })
-    }
-
-    fn put_blob_chunked(&self, data: &[u8], chunk_size: usize) -> Result<BlobResponse, String> {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(data);
-        let expected_hash = hex::encode(hasher.finalize());
-
-        let upload_id = format!("upl_{}_{}", expected_hash[..8].to_string(), data.len());
-        let chunks: Vec<&[u8]> = data.chunks(chunk_size).collect();
-        let total_chunks = chunks.len();
-
-        for (idx, chunk) in chunks.iter().enumerate() {
-            self.retry(|| {
-                let url = format!(
-                    "{}/api/v1/blobs/chunk?upload_id={}&chunk_index={}",
-                    self.server_url, upload_id, idx
-                );
-                let resp = self
-                    .client
-                    .post(&url)
-                    .header("Authorization", format!("Bearer {}", self.token))
-                    .body(chunk.to_vec())
-                    .send()
-                    .map_err(|e| format!("Chunk {} upload failed: {}", idx, e))?;
-
-                if !resp.status().is_success() {
-                    return Err(format!("Chunk {} rejected: {}", idx, resp.status()));
-                }
-                Ok(())
-            })?;
-        }
-
-        // Assemble
-        self.retry(|| {
-            let url = format!("{}/api/v1/blobs/chunk/assemble", self.server_url);
-            let req = AssembleChunkRequest {
-                upload_id: upload_id.clone(),
-                total_chunks,
-                expected_hash: expected_hash.clone(),
-            };
-
-            let resp = self
-                .client
-                .post(&url)
-                .header("Authorization", format!("Bearer {}", self.token))
-                .json(&req)
-                .send()
-                .map_err(|e| format!("Chunk assembly failed: {}", e))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Chunk assembly rejected: {}", resp.status()));
-            }
-
-            resp.json::<BlobResponse>()
-                .map_err(|e| format!("Failed to parse assembled blob: {}", e))
-        })
-    }
+    pub fn new(server_url: String, token: String) -> Self { Self { client: reqwest::blocking::Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_else(|_| reqwest::blocking::Client::new()), server_url: server_url.trim_end_matches('/').to_string(), token } }
+    fn auth(&self, req: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder { req.header("Authorization", format!("Bearer {}", self.token)) }
+    fn retry<T, F: FnMut() -> Result<T, String>>(&self, mut f: F) -> Result<T, String> { let mut delay=150; for attempt in 0..4 { match f(){Ok(v)=>return Ok(v),Err(e) if attempt<3=>{std::thread::sleep(Duration::from_millis(delay));delay*=2;let _=e;},Err(e)=>return Err(e)}} Err("request failed".into()) }
+    fn error(resp: reqwest::blocking::Response, action: &str) -> String { let status=resp.status(); let body=resp.text().unwrap_or_default(); let plain=if status.as_u16()==401{"The server rejected your sign-in. Please sign in again."}else if status.as_u16()==404{"That sync resource was not found."}else if status.as_u16()==410{"This file was purged from the relay and must be re-uploaded by another device."}else if status.as_u16()==413{"The upload is too large for this server request."}else if status.as_u16()==429{"The server is busy. Try again in a moment."}else{"The sync server returned an error."}; format!("{} {} ({})", plain, action, body.chars().take(160).collect::<String>()) }
+    pub fn test_server(server_url: &str) -> Result<ServerConfig, String> { let base=server_url.trim_end_matches('/'); let c=reqwest::blocking::Client::builder().timeout(Duration::from_secs(10)).build().map_err(|e|e.to_string())?; let h=c.get(format!("{}/api/v1/health",base)).send().map_err(|_|"Cannot reach this server. Check the URL and your connection.".to_string())?; if !h.status().is_success(){return Err("This URL did not respond as a Noty sync server.".into())} let r=c.get(format!("{}/api/v1/config",base)).send().map_err(|_|"The server health check passed, but its configuration could not be read.".to_string())?; if !r.status().is_success(){return Err(Self::error(r,"while reading server configuration"))} r.json().map_err(|_|"The server returned an unreadable configuration.".into()) }
+    pub fn login(server_url:&str,email:&str,password:&str,device_name:&str)->Result<LoginResponse,String>{Self::auth_request(server_url,"login",serde_json::json!({"email":email,"password":password,"device_name":device_name,"platform":std::env::consts::OS}))}
+    pub fn register(server_url:&str,email:&str,password:&str,device_name:&str,invite_code:Option<&str>)->Result<LoginResponse,String>{Self::auth_request(server_url,"register",serde_json::json!({"email":email,"password":password,"device_name":device_name,"platform":std::env::consts::OS,"invite_code":invite_code}))}
+    fn auth_request(server_url:&str,endpoint:&str,payload:serde_json::Value)->Result<LoginResponse,String>{let c=reqwest::blocking::Client::new();let r=c.post(format!("{}/api/v1/{}",server_url.trim_end_matches('/'),endpoint)).json(&payload).send().map_err(|_|"Could not contact the sync server.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"during authentication"))}let raw:serde_json::Value=r.json().map_err(|_|"The server returned an invalid sign-in response.".to_string())?;Ok(LoginResponse{token:raw["token"].as_str().unwrap_or_default().to_string(),device:DeviceInfo{id:raw["device_id"].as_str().unwrap_or_default().to_string(),name:payload["device_name"].as_str().unwrap_or_default().to_string()},user:UserInfo{id:raw["user"]["id"].as_str().unwrap_or_default().to_string(),email:raw["user"]["email"].as_str().unwrap_or_default().to_string(),name:raw["user"]["name"].as_str().unwrap_or_default().to_string()}})}
+    pub fn list_vaults(&self)->Result<Vec<RemoteVault>,String>{self.retry(||{let r=self.auth(self.client.get(format!("{}/api/v1/vaults",self.server_url))).send().map_err(|_|"Could not list remote vaults.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while listing vaults"))}r.json().map_err(|_|"The server returned invalid vault data.".into())})}
+    pub fn create_vault(&self,name:&str)->Result<RemoteVault,String>{let r=self.auth(self.client.post(format!("{}/api/v1/vaults",self.server_url))).json(&serde_json::json!({"name":name,"e2ee":true})).send().map_err(|_|"Could not create the remote vault.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while creating a vault"))}r.json().map_err(|_|"The server returned invalid vault data.".into())}
+    pub fn get_manifest(&self,vault_id:&str,since:i64)->Result<RemoteManifestResponse,String>{self.get_manifest_limit(vault_id,since,500)}
+    pub fn get_manifest_limit(&self,vault_id:&str,since:i64,limit:usize)->Result<RemoteManifestResponse,String>{self.retry(||{let r=self.auth(self.client.get(format!("{}/api/v1/vaults/{}/manifest?since={}&limit={}",self.server_url,vault_id,since,limit))).send().map_err(|_|"Could not fetch remote changes.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while fetching changes"))}r.json().map_err(|_|"The server returned invalid change data.".into())})}
+    pub fn push(&self,vault_id:&str,changes:Vec<PushChangeItem>)->Result<PushResponse,String>{if changes.is_empty(){return Ok(PushResponse{results:vec![],new_cursor:0})}let r=self.auth(self.client.post(format!("{}/api/v1/vaults/{}/push",self.server_url,vault_id))).json(&serde_json::json!({"files":changes})).send().map_err(|_|"Could not push local changes.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while pushing changes"))}let v:serde_json::Value=r.json().map_err(|_|"The server returned invalid push data.".to_string())?;let empty=Vec::new();let results=v["accepted"].as_array().unwrap_or(&empty).iter().map(|x|PushResultItem{path:x["path_id"].as_str().unwrap_or_default().to_string(),status:"applied".into(),version:x["version"].as_i64().unwrap_or(0),server_hash:x["hash"].as_str().map(str::to_string),server_mtime:None}).collect();Ok(PushResponse{results,new_cursor:v["next_cursor"].as_i64().unwrap_or(0)})}
+    pub fn get_blob(&self,hash:&str,vault_id:&str)->Result<Vec<u8>,String>{self.retry(||{let r=self.auth(self.client.get(format!("{}/api/v1/blobs/{}?vault={}",self.server_url,hash,vault_id))).send().map_err(|_|"Could not download a synced file.".to_string())?;if r.status().as_u16()==410{return Err("BLOB_PURGED".into())}if !r.status().is_success(){return Err(Self::error(r,"while downloading a file"))}r.bytes().map(|b|b.to_vec()).map_err(|_|"Could not read the downloaded file.".into())})}
+    pub fn put_blob(&self,data:&[u8],vault_id:&str,device_id:&str,max_chunk:usize)->Result<BlobResponse,String>{let mut size=max_chunk.max(65536).min(data.len().max(1));loop{match self.put_blob_chunks(data,vault_id,device_id,size){Ok(v)=>return Ok(v),Err(e) if (e.contains("413")||e.contains("timed out"))&&size>65536=>size/=2,Err(e)=>return Err(e)}}}
+    fn put_blob_chunks(&self,data:&[u8],vault_id:&str,device_id:&str,chunk_size:usize)->Result<BlobResponse,String>{let hash=hex::encode(Sha256::digest(data));let chunks=(data.len()+chunk_size-1)/chunk_size;let r=self.auth(self.client.post(format!("{}/api/v1/uploads",self.server_url))).json(&serde_json::json!({"vault":vault_id,"hash":hash,"size":data.len(),"chunk_size":chunk_size,"total_chunks":chunks})).send().map_err(|_|"Upload timed out while opening a resumable upload.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while opening an upload"))}let id=r.json::<serde_json::Value>().map_err(|_|"Invalid upload response.".to_string())?["id"].as_i64().ok_or("Invalid upload id")?;for (n,chunk) in data.chunks(chunk_size).enumerate(){let r=self.auth(self.client.put(format!("{}/api/v1/uploads/{}/chunk/{}",self.server_url,id,n))).header("Content-Type","application/octet-stream").header("X-Device-Id",device_id).body(chunk.to_vec()).send().map_err(|_|"Upload timed out while sending a chunk.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while sending an upload chunk"))}}let r=self.auth(self.client.post(format!("{}/api/v1/uploads/{}/finish",self.server_url,id))).send().map_err(|_|"Upload timed out while finishing.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while finishing an upload"))}Ok(BlobResponse{hash,size:data.len() as i64})}
+    pub fn ack(&self,vault:&str,cursor:i64)->Result<(),String>{let r=self.auth(self.client.post(format!("{}/api/v1/vaults/{}/ack",self.server_url,vault))).json(&serde_json::json!({"cursor":cursor})).send().map_err(|_|"Could not acknowledge changes.".to_string())?;if r.status().is_success(){Ok(())}else{Err(Self::error(r,"while acknowledging changes"))}}
+    pub fn start_session(&self,vault:&str)->Result<i64,String>{let r=self.auth(self.client.post(format!("{}/api/v1/sync-sessions",self.server_url))).json(&serde_json::json!({"vault":vault})).send().map_err(|_|"Could not start a sync session.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while starting a sync session"))}let body=r.json::<serde_json::Value>().map_err(|_|"The server returned an invalid sync session.".to_string())?;Ok(body["id"].as_i64().unwrap_or(0))}
+    pub fn finish_session(&self,id:i64,status:&str,pushed:usize,pulled:usize,conflicts:usize,bytes:u64)->Result<(),String>{let r=self.auth(self.client.patch(format!("{}/api/v1/sync-sessions/{}",self.server_url,id))).json(&serde_json::json!({"status":status,"files_pushed":pushed,"files_pulled":pulled,"conflicts":conflicts,"bytes":bytes})).send().map_err(|_|"Could not finish a sync session.".to_string())?;if r.status().is_success(){Ok(())}else{Err(Self::error(r,"while recording sync history"))}}
+    pub fn blob_request(&self,vault:&str,hash:&str)->Result<(),String>{let r=self.auth(self.client.post(format!("{}/api/v1/vaults/{}/blob-requests",self.server_url,vault))).json(&serde_json::json!({"hash":hash})).send().map_err(|_|"Could not request a missing file.".to_string())?;if r.status().is_success(){Ok(())}else{Err(Self::error(r,"while requesting a missing file"))}}
+    pub fn blob_requests(&self,vault:&str)->Result<Vec<String>,String>{let r=self.auth(self.client.get(format!("{}/api/v1/vaults/{}/blob-requests",self.server_url,vault))).send().map_err(|_|"Could not list missing-file requests.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while listing missing-file requests"))}let rows:Vec<serde_json::Value>=r.json().map_err(|_|"The server returned invalid missing-file requests.".to_string())?;Ok(rows.into_iter().filter_map(|row|row["hash"].as_str().map(str::to_string)).collect())}
+    pub fn logout(&self)->Result<(),String>{let r=self.auth(self.client.post(format!("{}/api/v1/logout",self.server_url))).send().map_err(|_|"Could not sign out from the sync server.".to_string())?;if r.status().is_success(){Ok(())}else{Err(Self::error(r,"while signing out"))}}
+    pub fn delete_account(&self)->Result<(),String>{let r=self.auth(self.client.delete(format!("{}/api/v1/me",self.server_url))).send().map_err(|_|"Could not delete server data.".to_string())?;if r.status().is_success(){Ok(())}else{Err(Self::error(r,"while deleting server data"))}}
+    pub fn history(&self,vault: &str)->Result<Vec<serde_json::Value>,String>{let r=self.auth(self.client.get(format!("{}/api/v1/sync-history?vault={}&limit=50",self.server_url,vault))).send().map_err(|_|"Could not load sync history.".to_string())?;if !r.status().is_success(){return Err(Self::error(r,"while loading sync history"))}r.json().map_err(|_|"The server returned invalid sync history.".into())}
 }

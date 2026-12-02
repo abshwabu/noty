@@ -1,0 +1,1 @@
+<?php namespace App\Console\Commands; use Illuminate\Console\Command; class SyncRestore extends Command { protected $signature='sync:restore {file}'; public function handle(){if(!is_file($this->argument('file')))return self::FAILURE;copy($this->argument('file'),config('database.connections.sqlite.database'));return self::SUCCESS;}}

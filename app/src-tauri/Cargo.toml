@@ -25,6 +25,7 @@ serde_json = "1"
 notify = "6"
 tempfile = "3"
 tauri-plugin-dialog = "2"
+keyring = { version = "3", features = ["sync-secret-service"] }
 vault_core = { path = "vault_core" }
 
 

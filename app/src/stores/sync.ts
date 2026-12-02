@@ -12,8 +12,8 @@ import type {
 
 export const useSyncStore = defineStore('sync', () => {
   const config = ref<SyncConfig>({
-    server_url: 'http://localhost:8080',
-    token: '',
+    server_url: '',
+    token: undefined,
     device_id: '',
     device_name: 'Desktop Device',
     vault_id: '',
@@ -21,6 +21,8 @@ export const useSyncStore = defineStore('sync', () => {
     e2ee_passphrase: null,
     auto_sync_minutes: 0,
     auto_sync_on_open: false,
+    check_remote_on_open: false,
+    e2ee_enabled: true,
     excluded_patterns: [],
     last_synced_at: null,
     last_cursor: 0,
@@ -40,9 +42,15 @@ export const useSyncStore = defineStore('sync', () => {
   const conflicts = ref<SyncConflict[]>([]);
   const remoteVaults = ref<RemoteVault[]>([]);
   const autoSyncIntervalId = ref<number | null>(null);
+  const setupOpen = ref(false);
+  const setupStep = ref<'server' | 'account' | 'device' | 'vault' | 'encryption' | 'done'>('server');
+  const serverConfig = ref<import('../types/sync').SyncServerConfig | null>(null);
+  const setupError = ref<string | null>(null);
+  const waitingForBlobs = ref(0);
+  const history = ref<import('../types/sync').SyncHistoryItem[]>([]);
 
   const isConfigured = computed(() => {
-    return Boolean(config.value.token && config.value.vault_id);
+    return Boolean(config.value.token && config.value.vault_id && config.value.server_url);
   });
 
   const lastSyncRelativeTime = computed(() => {
@@ -61,6 +69,7 @@ export const useSyncStore = defineStore('sync', () => {
     try {
       const cfg = await invoke<SyncConfig>('sync_get_config');
       config.value = cfg;
+      if (!config.value.token && typeof window !== 'undefined' && window.NotyAndroid) config.value.token = window.NotyAndroid.getSyncToken() || undefined;
       await refreshStatus();
       await fetchLogs();
       await fetchConflicts();
@@ -73,6 +82,7 @@ export const useSyncStore = defineStore('sync', () => {
   async function saveConfig() {
     try {
       await invoke('sync_save_config', { config: config.value });
+      if (config.value.token && typeof window !== 'undefined' && window.NotyAndroid) window.NotyAndroid.saveSyncToken(config.value.token);
       await refreshStatus();
       setupAutoSyncTimer();
     } catch (e: any) {
@@ -106,6 +116,68 @@ export const useSyncStore = defineStore('sync', () => {
       syncError.value = String(e);
       throw e;
     }
+  }
+
+  async function testServer(serverUrl: string) {
+    setupError.value = null;
+    try {
+      const result = await invoke<import('../types/sync').SyncServerConfig>('sync_test_server', { serverUrl });
+      config.value.server_url = serverUrl.trim().replace(/\/$/, '');
+      serverConfig.value = result;
+      setupStep.value = 'account';
+      return result;
+    } catch (error: any) {
+      setupError.value = String(error).replace(/^Error:\s*/, '');
+      throw error;
+    }
+  }
+
+  function beginSetup() {
+    setupError.value = null;
+    setupStep.value = config.value.server_url ? 'server' : 'server';
+    setupOpen.value = true;
+  }
+
+  function cancelSetup() {
+    setupOpen.value = false;
+    setupError.value = null;
+  }
+
+  async function register(email: string, password: string, deviceName: string, inviteCode?: string) {
+    const resp = await invoke<any>('sync_register', { serverUrl: config.value.server_url, email, password, deviceName, inviteCode: inviteCode || null });
+    config.value.token = resp.token;
+    config.value.device_id = resp.device_id;
+    config.value.device_name = deviceName;
+    await saveConfig();
+    await fetchRemoteVaults();
+    return resp;
+  }
+
+  async function signOut() {
+    await invoke('sync_logout', { serverUrl: config.value.server_url, token: config.value.token || '' }).catch(() => undefined);
+    config.value.token = undefined;
+    config.value.device_id = '';
+    config.value.vault_id = '';
+    config.value.vault_name = '';
+    if (typeof window !== 'undefined') window.NotyAndroid?.clearSyncToken();
+    await saveConfig();
+  }
+
+  async function deleteServerData() {
+    await invoke('sync_delete_account', { serverUrl: config.value.server_url, token: config.value.token || '' });
+    await invoke('sync_logout', { serverUrl: config.value.server_url, token: '' }).catch(() => undefined);
+    config.value.token = undefined;
+    config.value.device_id = '';
+    config.value.vault_id = '';
+    config.value.vault_name = '';
+    if (typeof window !== 'undefined') window.NotyAndroid?.clearSyncToken();
+    await saveConfig();
+  }
+
+  async function fetchHistory() {
+    if (!isConfigured.value) return [];
+    history.value = await invoke<import('../types/sync').SyncHistoryItem[]>('sync_history', { serverUrl: config.value.server_url, token: config.value.token || '', vault: config.value.vault_id });
+    return history.value;
   }
 
   async function fetchRemoteVaults() {
@@ -147,8 +219,9 @@ export const useSyncStore = defineStore('sync', () => {
     syncError.value = null;
 
     try {
-      const summary = await invoke<SyncSummary>('sync_now');
+      const summary = await invoke<SyncSummary>('sync_now', { token: config.value.token || null });
       status.value.last_synced_at = summary.timestamp;
+      waitingForBlobs.value = summary.waiting_for_blobs || 0;
       await refreshStatus();
       await fetchLogs();
       await fetchConflicts();
@@ -243,8 +316,8 @@ export const useSyncStore = defineStore('sync', () => {
 
   // Auto-sync on open if enabled
   function triggerOnOpenSync() {
-    if (config.value.auto_sync_on_open && isConfigured.value && !isSyncing.value) {
-      syncNow().catch((e) => console.warn('On-open sync error:', e));
+    if (config.value.check_remote_on_open && isConfigured.value && !isSyncing.value) {
+      invoke<boolean>('sync_check_remote', { token: config.value.token || null }).catch((e) => console.warn('Remote change check failed:', e));
     }
   }
 
@@ -272,5 +345,18 @@ export const useSyncStore = defineStore('sync', () => {
     resolveConflict,
     setupAutoSyncTimer,
     triggerOnOpenSync,
+    setupOpen,
+    setupStep,
+    serverConfig,
+    setupError,
+    waitingForBlobs,
+    history,
+    beginSetup,
+    cancelSetup,
+    testServer,
+    register,
+    signOut,
+    deleteServerData,
+    fetchHistory,
   };
 });

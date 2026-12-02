@@ -1,6 +1,7 @@
 export interface SyncConfig {
   server_url: string;
-  token: string;
+  /** Ephemeral in-memory token; persisted only in the OS keystore. */
+  token?: string;
   device_id: string;
   device_name: string;
   vault_id: string;
@@ -8,6 +9,8 @@ export interface SyncConfig {
   e2ee_passphrase?: string | null;
   auto_sync_minutes: number;
   auto_sync_on_open: boolean;
+  check_remote_on_open?: boolean;
+  e2ee_enabled?: boolean;
   excluded_patterns: string[];
   last_synced_at?: number | null;
   last_cursor: number;
@@ -47,6 +50,7 @@ export interface SyncSummary {
   pulled: number;
   merged: number;
   conflicts: number;
+  waiting_for_blobs?: number;
   deleted_local: number;
   deleted_remote: number;
   timestamp: number;
@@ -56,5 +60,26 @@ export interface SyncSummary {
 export interface RemoteVault {
   id: string;
   name: string;
-  version_retention_days: number;
+  e2ee?: boolean;
+  key_check?: string | null;
+}
+
+export interface SyncServerConfig {
+  max_chunk_bytes: number;
+  blob_ttl_days: number;
+  registration_mode: 'open' | 'invite' | 'closed';
+  server_version: string;
+}
+
+export interface SyncHistoryItem {
+  id: number;
+  vault_id: string;
+  started_at: string;
+  finished_at?: string | null;
+  status: string;
+  files_pushed: number;
+  files_pulled: number;
+  conflicts: number;
+  bytes: number;
+  error?: string | null;
 }

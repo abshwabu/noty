@@ -22,6 +22,7 @@ pub struct SyncSummary {
     pub pulled: usize,
     pub merged: usize,
     pub conflicts: usize,
+    pub waiting_for_blobs: usize,
     pub deleted_local: usize,
     pub deleted_remote: usize,
     pub timestamp: i64,
@@ -37,6 +38,11 @@ impl SyncEngine {
     pub fn new<P: AsRef<Path>>(vault_root: P) -> Result<Self, String> {
         let root = vault_root.as_ref().to_path_buf();
         let db_path = root.join(".noty").join("sync.db");
+        Self::new_with_state(root, db_path)
+    }
+
+    pub fn new_with_state<P: AsRef<Path>, Q: AsRef<Path>>(vault_root: P, db_path: Q) -> Result<Self, String> {
+        let root = vault_root.as_ref().to_path_buf();
         let state = SyncStateStore::open(db_path)?;
 
         Ok(Self {
@@ -129,10 +135,11 @@ impl SyncEngine {
         self.state.log("info", "Starting sync cycle", Some(&format!("Vault: {}", config.vault_name)));
 
         let client = SyncClient::new(config.server_url.clone(), config.token.clone());
+        let session_id = client.start_session(&config.vault_id).ok();
         let filter = SyncFilter::new(config.excluded_patterns.clone());
 
         // Derive E2EE key if passphrase configured
-        let e2ee_key = if let Some(ref pass) = config.e2ee_passphrase {
+        let e2ee_key = if config.e2ee_enabled { if let Some(ref pass) = config.e2ee_passphrase {
             if !pass.trim().is_empty() {
                 // Salt derived from vault_id
                 let salt = format!("noty-vlt-{}", config.vault_id);
@@ -140,7 +147,7 @@ impl SyncEngine {
             } else {
                 None
             }
-        } else {
+        } else { None } } else {
             None
         };
 
@@ -151,6 +158,22 @@ impl SyncEngine {
 
         // 2. Scan local files
         let local_files = self.scan_local_files(&filter)?;
+
+        // Replenish blobs requested by another device before publishing metadata.
+        // The request contains the ciphertext hash, so this remains opaque to the relay.
+        if let Ok(requests) = client.blob_requests(&config.vault_id) {
+            for requested_hash in requests {
+                for rel_path in local_files.keys() {
+                    if let Ok(raw_bytes) = fs::read(self.vault_root.join(rel_path)) {
+                        let payload = if let Some(ref key) = e2ee_key { encrypt_payload(key, &raw_bytes)? } else { raw_bytes };
+                        if hex::encode(Sha256::digest(&payload)) == requested_hash {
+                            let _ = client.put_blob(&payload, &config.vault_id, &config.device_id, 8 * 1024 * 1024);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
 
         // 3. Load base sync entries
         let base_entries_list = self.state.get_all_entries()?;
@@ -163,6 +186,7 @@ impl SyncEngine {
         let mut pulled = 0;
         let mut merged = 0;
         let mut conflicts = 0;
+        let mut waiting_for_blobs = 0;
         let mut deleted_local = 0;
         let mut deleted_remote = 0;
 
@@ -185,14 +209,6 @@ impl SyncEngine {
             };
 
             if is_modified {
-                // Check if remote also changed concurrently
-                if let Some(r) = remote_map.get(rel_path) {
-                    if r.hash != *hash {
-                        // Will be handled in three-way merge phase below
-                        continue;
-                    }
-                }
-
                 let base_ver = base.map(|b| b.remote_version).unwrap_or(0);
                 push_changes.push(PushChangeItem {
                     path: rel_path.clone(),
@@ -236,7 +252,11 @@ impl SyncEngine {
                 } else {
                     raw_bytes
                 };
-                client.put_blob(&payload)?;
+                let payload_hash = hex::encode(Sha256::digest(&payload));
+                if let Some(change) = push_changes.iter_mut().find(|change| change.path == *rel_path) {
+                    change.hash = payload_hash;
+                }
+                client.put_blob(&payload, &config.vault_id, &config.device_id, 8 * 1024 * 1024)?;
             }
         }
 
@@ -253,7 +273,7 @@ impl SyncEngine {
                         let entry = SyncEntry {
                             path: res.path.clone(),
                             local_hash: hash.clone(),
-                            remote_hash: hash.clone(),
+                            remote_hash: res.server_hash.clone().unwrap_or_else(|| hash.clone()),
                             remote_version: res.version,
                             mtime: *mtime,
                             size: *size,
@@ -349,7 +369,11 @@ impl SyncEngine {
             }
 
             // Download blob
-            let remote_blob = client.get_blob(&rem_item.hash)?;
+            let remote_blob = match client.get_blob(&rem_item.hash, &config.vault_id) {
+                Ok(blob) => blob,
+                Err(e) if e == "BLOB_PURGED" => { let _ = client.blob_request(&config.vault_id, &rem_item.hash); waiting_for_blobs += 1; self.state.log("warn", "Waiting for another device to sync a purged file", Some(&rem_path)); continue; },
+                Err(e) => return Err(e),
+            };
             let remote_bytes = if let Some(ref key) = e2ee_key {
                 decrypt_payload(key, &remote_blob)?
             } else {
@@ -386,7 +410,7 @@ impl SyncEngine {
                                 if b.remote_hash.is_empty() {
                                     None
                                 } else {
-                                    client.get_blob(&b.remote_hash).ok().and_then(|blob| {
+                                    client.get_blob(&b.remote_hash, &config.vault_id).ok().and_then(|blob| {
                                         let raw = if let Some(ref key) = e2ee_key {
                                             decrypt_payload(key, &blob).ok()
                                         } else {
@@ -411,13 +435,14 @@ impl SyncEngine {
                                 } else {
                                     merged_content.into_bytes()
                                 };
-                                client.put_blob(&payload)?;
+                                let payload_hash = hex::encode(Sha256::digest(&payload));
+                                client.put_blob(&payload, &config.vault_id, &config.device_id, 8 * 1024 * 1024)?;
 
                                 let pr = client.push(
                                     &config.vault_id,
                                     vec![PushChangeItem {
                                         path: rem_path.clone(),
-                                        hash: m_hash.clone(),
+                                        hash: payload_hash,
                                         size: m_size,
                                         mtime: m_mtime,
                                         base_version: rem_item.version,
@@ -503,6 +528,7 @@ impl SyncEngine {
 
         // 4. Update sync state cursor & timestamp
         let mut updated_config = config;
+        client.ack(&updated_config.vault_id, new_cursor)?;
         updated_config.last_synced_at = Some(Self::now_secs());
         updated_config.last_cursor = new_cursor;
         self.state.save_config(&updated_config)?;
@@ -512,6 +538,7 @@ impl SyncEngine {
             pulled,
             merged,
             conflicts,
+            waiting_for_blobs,
             deleted_local,
             deleted_remote,
             timestamp: Self::now_secs(),
@@ -526,6 +553,8 @@ impl SyncEngine {
                 pushed, pulled, merged, conflicts
             )),
         );
+
+        if let Some(id) = session_id { let _ = client.finish_session(id, "finished", pushed, pulled, conflicts, 0); }
 
         Ok(summary)
     }
