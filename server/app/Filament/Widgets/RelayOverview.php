@@ -1,0 +1,8 @@
+<?php
+namespace App\Filament\Widgets;
+use App\Support\AdminSettings;
+use Filament\Widgets\StatsOverviewWidget;
+use Filament\Widgets\StatsOverviewWidget\Stat;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+class RelayOverview extends StatsOverviewWidget { protected function getStats(): array { $users=DB::table('users'); $sessions=DB::table('sync_sessions'); $retained=(int)DB::table('blobs')->where('status','!=','purged')->sum('size'); $last=AdminSettings::get('scheduler_heartbeat'); $late=$last===null || now()->diffInMinutes(\Carbon\Carbon::parse($last)) > 15; return [Stat::make('Total users',(clone $users)->count())->description('New: '.(clone $users)->where('created_at','>=',now()->subDays(7))->count().' / '.(clone $users)->where('created_at','>=',now()->subDays(30))->count().' (7 / 30 days)')->color('primary'), Stat::make('Active devices',DB::table('devices')->whereNull('revoked_at')->where('last_seen_at','>=',now()->subDays(config('sync.inactive_device_days')))->count()), Stat::make('Retained temporary storage',number_format($retained/1048576,1).' MB')->description('Disk free: '.number_format(@disk_free_space(storage_path())/1073741824,1).' GB'), Stat::make('Pending blob requests',DB::table('blob_requests')->whereNull('fulfilled_at')->count()), Stat::make('Sync success rate',number_format(((clone $sessions)->where('status','finished')->count()/max(1,(clone $sessions)->whereIn('status',['finished','error'])->count()))*100,1).'%')->color('success'), Stat::make('Scheduler', $late ? 'Needs attention' : 'Healthy')->description($last ? 'Last run '.\Carbon\Carbon::parse($last)->diffForHumans() : 'No heartbeat recorded')->color($late ? 'danger' : 'success')]; } }

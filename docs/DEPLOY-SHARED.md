@@ -5,7 +5,7 @@ This is the recommended deployment for a normal PHP shared host. It does not req
 ## Hosting checklist
 
 - PHP 8.2 or newer.
-- PHP extensions: `sodium`, `pdo_sqlite` (or `pdo_mysql` when using MySQL), `mbstring`, and `fileinfo`.
+- PHP extensions: `sodium`, `pdo_sqlite` (or `pdo_mysql` when using MySQL), `mbstring`, `fileinfo`, and `intl` (required by the `/admin` Filament panel).
 - HTTPS for the entire application, including `/api/v1`.
 - A writable `server/storage/` directory.
 - A writable `server/database/` directory and SQLite file.
@@ -46,6 +46,7 @@ BLOB_TTL_DAYS=14
 INACTIVE_DEVICE_DAYS=30
 DEFAULT_QUOTA_MB=500
 MAX_CHUNK_BYTES=8388608
+ADMIN_IP_ALLOWLIST=
 ```
 
 Create the database file if necessary, ensure the PHP user can write both the file and its containing directory, then run migrations once:
@@ -58,6 +59,16 @@ php artisan migrate --force
 If SSH is unavailable, use the host’s protected “run PHP command” feature or import the migration SQL through the database panel. Never expose an artisan runner publicly.
 
 MySQL is supported by changing `DB_CONNECTION` and the normal `DB_*` values. SQLite remains the simplest shared-hosting option. The application enables foreign keys, a 5-second busy timeout, and WAL mode for SQLite; keep transactions short and avoid concurrent manual maintenance.
+
+The `/admin` panel additionally requires the `intl` extension. Create the first administrator only from a protected command runner:
+
+```sh
+php artisan sync:create-admin admin@example.com
+php artisan filament:assets
+php artisan filament:optimize
+```
+
+Run the asset commands locally before upload when shell access is unavailable, and commit/upload the generated `server/public/css/filament` and `server/public/js/filament` directories. The create-admin command prints a TOTP secret and recovery codes. Store them securely; ordinary sync registrations never create administrators. Set `ADMIN_IP_ALLOWLIST` to a comma-separated list of trusted addresses when the panel should be restricted by source IP.
 
 ## Cron and maintenance
 

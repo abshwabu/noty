@@ -1,6 +1,7 @@
 <?php
 use App\Http\Controllers\SyncController;
 use Illuminate\Support\Facades\Route;
+Route::middleware('sync.maintenance')->group(function () {
 Route::get('/health', [SyncController::class, 'health']);
 Route::get('/config', [SyncController::class, 'config']);
 Route::post('/register', [SyncController::class, 'register'])->middleware('throttle:10,1');
@@ -14,4 +15,5 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/uploads', [SyncController::class, 'createUpload']); Route::put('/uploads/{upload}/chunk/{n}', [SyncController::class, 'uploadChunk']); Route::post('/uploads/{upload}/finish', [SyncController::class, 'finishUpload']);
     Route::get('/blobs/{hash}', [SyncController::class, 'blob']); Route::get('/vaults/{vault}/blob-requests', [SyncController::class, 'blobRequests']); Route::post('/vaults/{vault}/blob-requests', [SyncController::class, 'createBlobRequest']);
     Route::get('/sync-history', [SyncController::class, 'history']); Route::post('/sync-sessions', [SyncController::class, 'startSession']); Route::patch('/sync-sessions/{session}', [SyncController::class, 'finishSession']);
+});
 });

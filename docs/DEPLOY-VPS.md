@@ -5,7 +5,7 @@ Use this option when you control a VPS and want managed HTTPS, isolated services
 ## Hosting checklist
 
 - PHP 8.2+ in the application image.
-- PHP extensions: `sodium`, `pdo_sqlite` (or `pdo_mysql`), `mbstring`, and `fileinfo`.
+- PHP extensions: `sodium`, `pdo_sqlite` (or `pdo_mysql`), `mbstring`, `fileinfo`, and `intl`.
 - Docker Engine and Docker Compose v2.
 - Persistent volumes for `server/database/` and `server/storage/`.
 - DNS A/AAAA records pointing the sync hostname at the VPS.
@@ -64,6 +64,15 @@ Run migrations once before accepting traffic:
 docker compose run --rm app php artisan migrate --force
 docker compose up -d
 ```
+
+Build and publish Filament assets during image preparation, not at runtime on shared infrastructure:
+
+```sh
+docker compose run --rm app php artisan filament:assets
+docker compose run --rm app php artisan filament:optimize
+```
+
+Commit or include the generated `server/public/css/filament` and `server/public/js/filament` assets in the image.
 
 ## Caddy
 

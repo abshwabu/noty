@@ -13,7 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        //
+        $middleware->alias(['admin.ip' => \App\Http\Middleware\EnsureAdminIpAllowed::class, 'admin.2fa' => \App\Http\Middleware\EnsureAdminTwoFactor::class, 'admin.audit' => \App\Http\Middleware\RecordAdminAudit::class, 'sync.maintenance' => \App\Http\Middleware\RejectMaintenanceMode::class]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //
