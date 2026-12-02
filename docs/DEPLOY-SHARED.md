@@ -1,26 +1,100 @@
-# Shared-hosting deployment
+# Shared-hosting deployment (primary)
 
-Use PHP 8.2+ with SQLite (or switch `DB_CONNECTION` to MySQL). Point the domain document root at `server/public/`. If the host cannot change the document root, use a small `index.php` shim that requires `server/public/index.php` and copy the accompanying `.htaccess` fallback; keep `.env`, `storage`, and the SQLite file outside the public directory when possible.
+This is the recommended deployment for a normal PHP shared host. It does not require SSH, Redis, workers, WebSockets, or a long-running process. The relay uses SQLite by default and stores encrypted file content only temporarily.
 
-Build locally and upload the application including `vendor/`:
+## Hosting checklist
+
+- PHP 8.2 or newer.
+- PHP extensions: `sodium`, `pdo_sqlite` (or `pdo_mysql` when using MySQL), `mbstring`, and `fileinfo`.
+- HTTPS for the entire application, including `/api/v1`.
+- A writable `server/storage/` directory.
+- A writable `server/database/` directory and SQLite file.
+- A cron facility for `schedule:run`.
+- PHP request limits large enough for the chosen chunk size. The default is 8 MiB.
+- Document root pointed at `server/public/`.
+
+## Upload and document root
+
+Build dependencies locally, then upload the application with production dependencies:
 
 ```sh
+cd server
 composer install --no-dev -o
-cp .env.example .env
+```
+
+Point the domain or subdomain document root to `server/public/`. Do not expose `.env`, `storage/`, `database/`, or `vendor/` directly.
+
+If the host cannot change the document root, use a small protected `index.php` shim that requires `server/public/index.php`, and copy the `server/public/.htaccess` fallback. A document-root change is safer and preferred.
+
+## Environment
+
+Copy `.env.example` to `.env`, generate an application key using the host’s one-time command runner, and set production values:
+
+```dotenv
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://sync.example.com
+
+DB_CONNECTION=sqlite
+DB_DATABASE=/absolute/path/to/server/database/database.sqlite
+QUEUE_CONNECTION=sync
+CACHE_STORE=file
+SESSION_DRIVER=file
+
+REGISTRATION=open
+BLOB_TTL_DAYS=14
+INACTIVE_DEVICE_DAYS=30
+DEFAULT_QUOTA_MB=500
+MAX_CHUNK_BYTES=8388608
+```
+
+Create the database file if necessary, ensure the PHP user can write both the file and its containing directory, then run migrations once:
+
+```sh
 php artisan key:generate
 php artisan migrate --force
 ```
 
-Set `DB_CONNECTION=sqlite`, `DB_DATABASE=/absolute/path/server/database/database.sqlite`, `QUEUE_CONNECTION=sync`, `CACHE_STORE=file`, `SESSION_DRIVER=file`, and `SESSION_DRIVER=file`. Set `REGISTRATION` to `open`, `invite`, or `closed`. The database directory and `storage/` must be writable by PHP. For invite mode, run `php artisan sync:create-invite` once from a protected shell or hosting command runner.
+If SSH is unavailable, use the host’s protected “run PHP command” feature or import the migration SQL through the database panel. Never expose an artisan runner publicly.
 
-The only required cron is:
+MySQL is supported by changing `DB_CONNECTION` and the normal `DB_*` values. SQLite remains the simplest shared-hosting option. The application enables foreign keys, a 5-second busy timeout, and WAL mode for SQLite; keep transactions short and avoid concurrent manual maintenance.
+
+## Cron and maintenance
+
+Install the only required cron entry:
 
 ```cron
-* * * * * php /absolute/path/server/artisan schedule:run
+* * * * * php /absolute/path/to/server/artisan schedule:run >/dev/null 2>&1
 ```
 
-Enable HTTPS, then verify `GET /api/v1/health`. To back up, run `php artisan sync:backup`; it keeps seven days under `storage/backups`. Restore only during maintenance with `php artisan sync:restore /path/to/backup.sqlite`, then verify `/health`.
+The scheduler runs blob purging every ten minutes and daily history/change pruning, database optimization, and backup maintenance. Backups are written under `storage/backups`; keep the directory outside the public document root and copy backups to a separate location.
 
-The server stores account/device identifiers, vault names and E2EE flags, opaque path IDs, ciphertext hashes/sizes, temporary ciphertext files, cursors, change metadata, upload state, and sync history. It does not store plaintext note content, filenames in E2EE mode, or passphrases. Blobs are removed after all recently active vault devices acknowledge the referencing cursor or after `BLOB_TTL_DAYS`.
+Useful protected commands:
 
-Chunk uploads are resumable and default to 8 MiB chunks, so a 200 MB attachment does not require one PHP request or one in-memory body. Increase `MAX_CHUNK_BYTES` only within the host’s `post_max_size` and web-server limits.
+```sh
+php artisan sync:create-invite
+php artisan sync:users
+php artisan sync:set-quota USER_OR_ID 500
+php artisan sync:revoke-device DEVICE_ID
+php artisan sync:purge
+php artisan sync:backup
+php artisan sync:restore /absolute/path/to/backup.sqlite
+```
+
+Before restore, put the service in maintenance mode if available, preserve the current database, restore only a trusted backup, and verify the health endpoint afterward.
+
+## Verify the deployment
+
+1. Visit `https://sync.example.com/api/v1/health` and confirm a JSON success response.
+2. Open Noty, choose Settings > Sync, enter the server URL, and select **Test server**.
+3. Confirm the app reports a clear server/configuration error if HTTPS, the URL, or the API is incorrect.
+4. Register or sign in, create a vault, and test a small file before uploading large attachments.
+5. Confirm `storage/app/tenants/` and `storage/backups/` are not web-accessible.
+
+## Large uploads
+
+Uploads are resumable and chunked. A 200 MB attachment is split into requests rather than sent as one PHP request. Keep `MAX_CHUNK_BYTES` below the host’s `post_max_size`, proxy limit, and timeout limits. The client automatically shrinks chunks after a 413 response or timeout and resumes from the last completed chunk.
+
+## Privacy summary
+
+See [PRIVACY.md](PRIVACY.md) for the complete storage model. In E2EE mode, filenames are opaque path IDs and file bodies are ciphertext. The relay permanently retains account/device records, vault metadata, file metadata, change cursors, and sync history; ciphertext blobs remain only until all active devices acknowledge them or their TTL expires.

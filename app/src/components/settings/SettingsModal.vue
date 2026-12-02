@@ -62,6 +62,19 @@ async function handleLogin() {
   }
 }
 
+async function handleTestServer() {
+  syncActionLoading.value = true;
+  syncFeedback.value = null;
+  try {
+    await syncStore.testServer(syncStore.config.server_url, false);
+    syncFeedback.value = 'Server is reachable and returned a valid Noty sync configuration.';
+  } catch (e: any) {
+    syncFeedback.value = `Server check failed: ${e?.message || e || 'Check the URL, HTTPS, and server setup.'}`;
+  } finally {
+    syncActionLoading.value = false;
+  }
+}
+
 async function handleCreateRemoteVault() {
   if (!newVaultName.value.trim()) return;
   try {
@@ -994,6 +1007,18 @@ const zoomPresets = [80, 90, 100, 110, 125, 150];
                     class="w-full bg-[var(--background-primary)] border border-[var(--background-modifier-border)] rounded px-2.5 py-1.5 text-xs text-[var(--text-normal)] focus:outline-none focus:border-[var(--interactive-accent)]"
                   />
                 </div>
+              </div>
+
+              <div class="flex items-center justify-between rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-primary)] px-3 py-2">
+                <span class="text-[11px] text-[var(--text-muted)]">Check connectivity and server configuration before syncing.</span>
+                <button
+                  @click="handleTestServer"
+                  :disabled="syncActionLoading || !syncStore.config.server_url"
+                  class="flex items-center gap-1.5 rounded-md border border-[var(--background-modifier-border)] px-2.5 py-1.5 text-xs font-medium hover:border-[var(--interactive-accent)] disabled:opacity-40"
+                >
+                  <Server class="h-3.5 w-3.5" />
+                  {{ syncActionLoading ? 'Testing…' : 'Test server' }}
+                </button>
               </div>
 
               <div class="grid grid-cols-2 gap-3 pt-1">

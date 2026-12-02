@@ -118,13 +118,13 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
-  async function testServer(serverUrl: string) {
+  async function testServer(serverUrl: string, advanceSetup = true) {
     setupError.value = null;
     try {
       const result = await invoke<import('../types/sync').SyncServerConfig>('sync_test_server', { serverUrl });
       config.value.server_url = serverUrl.trim().replace(/\/$/, '');
       serverConfig.value = result;
-      setupStep.value = 'account';
+      if (advanceSetup) setupStep.value = 'account';
       return result;
     } catch (error: any) {
       setupError.value = String(error).replace(/^Error:\s*/, '');
