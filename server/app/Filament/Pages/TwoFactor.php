@@ -3,15 +3,21 @@
 namespace App\Filament\Pages;
 
 use App\Support\Totp;
-use Filament\Pages\SimplePage;
+use Filament\Pages\Page;
 
-class TwoFactor extends SimplePage
+class TwoFactor extends Page
 {
     protected static string $view = 'filament.pages.two-factor';
+    protected static string $layout = 'filament-panels::components.layout.simple';
     protected static bool $shouldRegisterNavigation = false;
     protected static ?string $slug = '2fa';
     public string $code = '';
     public ?string $error = null;
+
+    public function hasLogo(): bool
+    {
+        return true;
+    }
 
     public function mount(): void
     {
