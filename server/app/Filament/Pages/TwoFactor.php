@@ -3,9 +3,9 @@
 namespace App\Filament\Pages;
 
 use App\Support\Totp;
-use Filament\Pages\Page;
+use Filament\Pages\SimplePage;
 
-class TwoFactor extends Page
+class TwoFactor extends SimplePage
 {
     protected static string $view = 'filament.pages.two-factor';
     protected static bool $shouldRegisterNavigation = false;
