@@ -14,7 +14,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/devices', [SyncController::class, 'devices']); Route::post('/devices', [SyncController::class, 'createDevice']); Route::delete('/devices/{device}', [SyncController::class, 'revokeDevice']);
     Route::get('/vaults', [SyncController::class, 'vaults']); Route::post('/vaults', [SyncController::class, 'createVault']); Route::delete('/vaults/{vault}', [SyncController::class, 'deleteVault']);
     Route::get('/vaults/{vault}/manifest', [SyncController::class, 'manifest']); Route::post('/vaults/{vault}/push', [SyncController::class, 'push']); Route::post('/vaults/{vault}/ack', [SyncController::class, 'ack']);
-    Route::post('/uploads', [SyncController::class, 'createUpload']); Route::put('/uploads/{upload}/chunk/{n}', [SyncController::class, 'uploadChunk']); Route::post('/uploads/{upload}/finish', [SyncController::class, 'finishUpload']);
+    Route::post('/uploads', [SyncController::class, 'createUpload']); Route::put('/uploads/{upload}/chunk/{n}', [SyncController::class, 'uploadChunk']); Route::post('/uploads/{upload}/chunk/{n}', [SyncController::class, 'uploadChunk']); Route::post('/uploads/{upload}/finish', [SyncController::class, 'finishUpload']);
     Route::get('/blobs/{hash}', [SyncController::class, 'blob']); Route::get('/vaults/{vault}/blob-requests', [SyncController::class, 'blobRequests']); Route::post('/vaults/{vault}/blob-requests', [SyncController::class, 'createBlobRequest']);
     Route::get('/sync-history', [SyncController::class, 'history']); Route::post('/sync-sessions', [SyncController::class, 'startSession']); Route::patch('/sync-sessions/{session}', [SyncController::class, 'finishSession']);
 });
