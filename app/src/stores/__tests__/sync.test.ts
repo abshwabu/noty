@@ -49,6 +49,16 @@ describe('Sync Client Store', () => {
     expect(store.config.vault_name).toBe('Engineering Notes');
   });
 
+  it('links the currently open local vault when setting up sync', async () => {
+    const store = useSyncStore();
+    await store.loadConfig();
+    const linked = await store.linkCurrentLocalVault();
+
+    expect(linked.name).toBe('Obsidian Notes');
+    expect(store.config.vault_id).toMatch(/^vlt_mock_/);
+    expect(store.config.vault_name).toBe('Obsidian Notes');
+  });
+
   it('executes manual sync cycle and updates sync timestamp and logs', async () => {
     const store = useSyncStore();
     await store.loadConfig();

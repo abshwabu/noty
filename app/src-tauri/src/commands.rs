@@ -495,7 +495,13 @@ pub async fn sync_download_vault(vault_id: String, state: State<'_, AppState>) -
 #[tauri::command]
 pub async fn sync_get_status(state: State<'_, AppState>) -> Result<SyncStatusResponse, String> {
     let engine = state.vault_manager.sync_engine()?;
-    let config = engine.state().get_config()?;
+    let mut config = engine.state().get_config()?;
+    if config.token.is_empty() && !config.device_id.is_empty() {
+        config.token = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id))
+            .ok()
+            .and_then(|entry| entry.get_password().ok())
+            .unwrap_or_default();
+    }
     let conflicts = engine.state().get_unresolved_conflicts()?;
     Ok(SyncStatusResponse {
         is_syncing: false,

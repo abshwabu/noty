@@ -646,6 +646,10 @@ flowchart LR
         return null;
       }
 
+      case 'vault_get_current': {
+        return currentVault;
+      }
+
       case 'sync_login': {
         return {
           token: 'mock_bearer_token_' + Date.now(),

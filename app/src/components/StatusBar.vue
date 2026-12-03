@@ -23,9 +23,7 @@ const syncStore = useSyncStore();
 const showConflictModal = ref(false);
 
 onMounted(() => {
-  syncStore.loadConfig().then(() => {
-    syncStore.triggerOnOpenSync();
-  });
+  syncStore.triggerOnOpenSync();
 });
 
 async function handleSyncClick() {

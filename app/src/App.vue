@@ -8,6 +8,7 @@ import { useCommandStore } from './stores/commands';
 import { usePluginsStore } from './stores/plugins';
 import { useBookmarksStore } from './stores/bookmarks';
 import { useDeviceStore } from './stores/device';
+import { useSyncStore } from './stores/sync';
 import Ribbon from './components/Ribbon.vue';
 import Sidebar from './components/Sidebar.vue';
 import WorkspaceSplitView from './components/workspace/WorkspaceSplitView.vue';
@@ -37,6 +38,7 @@ const commandStore = useCommandStore();
 const plugins = usePluginsStore();
 const bookmarks = useBookmarksStore();
 const deviceStore = useDeviceStore();
+const syncStore = useSyncStore();
 
 function handleKeydown(e: KeyboardEvent) {
   commandStore.handleGlobalKeydown(e);
@@ -94,6 +96,11 @@ onMounted(async () => {
 
   // Initialize vault, settings, and workspace layout
   await vault.init();
+  // Sync state is stored alongside the app configuration, but its native
+  // command needs an open vault to initialize the sync engine. Load it only
+  // after vault.init() so a restart does not look like a signed-out session.
+  await syncStore.loadConfig();
+  syncStore.triggerOnOpenSync();
   await settings.loadSettings();
   await workspace.loadLayout();
   await commandStore.loadHotkeysFromVault();

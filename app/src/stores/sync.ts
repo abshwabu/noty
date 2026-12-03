@@ -196,6 +196,21 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
+  async function linkCurrentLocalVault() {
+    const local = await invoke<{ name: string } | null>('vault_get_current');
+    const name = local?.name?.trim();
+    if (!name) throw new Error('Open a local vault before enabling sync.');
+    const existing = remoteVaults.value.find((vault) => vault.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing) {
+      config.value.vault_id = existing.id;
+      config.value.vault_name = existing.name;
+      await saveConfig();
+      return existing;
+    }
+
+    return createRemoteVault(name);
+  }
+
   async function createRemoteVault(name: string) {
     try {
       const v = await invoke<RemoteVault>('sync_create_vault', {
@@ -338,6 +353,7 @@ export const useSyncStore = defineStore('sync', () => {
     saveConfig,
     login,
     fetchRemoteVaults,
+    linkCurrentLocalVault,
     createRemoteVault,
     syncNow,
     uploadVault,
