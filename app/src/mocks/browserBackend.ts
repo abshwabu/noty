@@ -654,6 +654,14 @@ flowchart LR
         };
       }
 
+      case 'sync_register': {
+        return {
+          token: 'mock_bearer_token_' + Date.now(),
+          device: { id: 'dev_mock_' + Date.now(), name: args.deviceName || 'Browser Client' },
+          user: { id: 'usr_mock_1', email: args.email, name: args.email },
+        };
+      }
+
       case 'sync_list_vaults': {
         return [
           { id: 'vlt_mock_work', name: 'Work Notes', version_retention_days: 30 },

@@ -31,6 +31,15 @@ describe('Sync Client Store', () => {
     expect(store.remoteVaults.length).toBeGreaterThan(0);
   });
 
+  it('maps the registered device object before saving sync config', async () => {
+    const store = useSyncStore();
+    const resp = await store.register('new@example.com', 'secret123', 'My Phone');
+
+    expect(resp.device.id).toBe(store.config.device_id);
+    expect(store.config.device_name).toBe('My Phone');
+    expect(store.config.token).toBe(resp.token);
+  });
+
   it('creates new remote vault and updates active vault_id', async () => {
     const store = useSyncStore();
     const v = await store.createRemoteVault('Engineering Notes');

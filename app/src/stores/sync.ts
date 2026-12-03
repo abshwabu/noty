@@ -146,8 +146,11 @@ export const useSyncStore = defineStore('sync', () => {
   async function register(email: string, password: string, deviceName: string, inviteCode?: string) {
     const resp = await invoke<any>('sync_register', { serverUrl: config.value.server_url, email, password, deviceName, inviteCode: inviteCode || null });
     config.value.token = resp.token;
-    config.value.device_id = resp.device_id;
-    config.value.device_name = deviceName;
+    // The native command returns the same shape as login: device.id/name.
+    // Keeping the ID here is required because sync_save_config deserializes
+    // device_id as a non-optional field and uses it for the OS-keystore key.
+    config.value.device_id = resp.device?.id || resp.device_id || '';
+    config.value.device_name = resp.device?.name || deviceName;
     await saveConfig();
     await fetchRemoteVaults();
     return resp;
