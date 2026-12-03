@@ -448,7 +448,7 @@ pub async fn sync_create_vault(
 pub async fn sync_now(token: Option<String>, state: State<'_, AppState>) -> Result<SyncSummary, String> {
     let engine = state.vault_manager.sync_engine()?;
     let mut config = engine.state().get_config()?;
-    if let Some(token) = token.filter(|value| !value.is_empty()) { engine.state().set_runtime_token(token); }
+    if let Some(token) = token.filter(|value| !value.is_empty()) { config.token = token.clone(); engine.state().set_runtime_token(token); }
     else if config.token.is_empty() && !config.device_id.is_empty() { config.token = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)).map_err(|e| e.to_string())?.get_password().unwrap_or_default(); engine.state().set_runtime_token(config.token.clone()); }
     if config.token.is_empty() { return Err("Sync is off. Connect an account in Settings > Sync first.".into()); }
     engine.sync()
