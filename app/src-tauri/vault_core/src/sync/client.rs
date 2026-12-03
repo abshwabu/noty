@@ -6,10 +6,20 @@ fn null_to_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Er
     Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
+fn bool_from_any<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::Bool(value) => value,
+        serde_json::Value::Number(value) => value.as_i64().unwrap_or_default() != 0,
+        serde_json::Value::String(value) => matches!(value.as_str(), "1" | "true" | "TRUE"),
+        _ => false,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)] pub struct LoginResponse { pub token: String, pub device: DeviceInfo, pub user: UserInfo }
 #[derive(Debug, Clone, Serialize, Deserialize)] pub struct DeviceInfo { pub id: String, pub name: String }
 #[derive(Debug, Clone, Serialize, Deserialize)] pub struct UserInfo { pub id: String, #[serde(default)] pub email: String, #[serde(default)] pub name: String }
-#[derive(Debug, Clone, Serialize, Deserialize)] pub struct RemoteVault { pub id: String, pub name: String, #[serde(default)] pub e2ee: bool, pub key_check: Option<String> }
+#[derive(Debug, Clone, Serialize, Deserialize)] pub struct RemoteVault { pub id: String, pub name: String, #[serde(default, deserialize_with="bool_from_any")] pub e2ee: bool, #[serde(default)] pub key_check: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] pub struct RemoteManifestItem { #[serde(alias="path_id")] pub path: String, #[serde(default, deserialize_with="null_to_empty")] pub hash: String, pub size: i64, #[serde(default)] pub mtime: i64, pub version: i64, pub deleted: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] pub struct RemoteManifestResponse { #[serde(alias="next_cursor")] pub cursor: i64, #[serde(default, alias="changes")] pub items: Option<Vec<RemoteManifestItem>>, #[serde(default)] pub has_more: bool, #[serde(default)] pub total_notes: i64 }
 #[derive(Debug, Clone, Serialize, Deserialize)] pub struct PushChangeItem { #[serde(rename="path_id")] pub path: String, pub hash: String, pub size: i64, #[serde(default)] pub mtime: i64, pub base_version: i64, pub deleted: bool }
@@ -19,6 +29,20 @@ fn null_to_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Er
 #[derive(Debug, Clone, Serialize, Deserialize)] pub struct ServerConfig { pub max_chunk_bytes: usize, pub blob_ttl_days: i64, pub registration_mode: String, pub server_version: String }
 
 pub struct SyncClient { client: reqwest::blocking::Client, server_url: String, token: String }
+
+#[cfg(test)]
+mod tests {
+    use super::RemoteVault;
+
+    #[test]
+    fn accepts_sqlite_boolean_values_from_vault_api() {
+        let vault: RemoteVault = serde_json::from_str(
+            r#"{"id":"vlt_1","name":"Notes","e2ee":1,"key_check":null}"#,
+        ).expect("SQLite boolean representation should deserialize");
+        assert!(vault.e2ee);
+    }
+}
+
 impl SyncClient {
     pub fn new(server_url: String, token: String) -> Self { Self { client: reqwest::blocking::Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_else(|_| reqwest::blocking::Client::new()), server_url: server_url.trim_end_matches('/').to_string(), token } }
     fn auth(&self, req: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder { req.header("Authorization", format!("Bearer {}", self.token)) }
