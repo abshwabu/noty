@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useSyncStore } from '../../stores/sync';
+import { useVaultStore } from '../../stores/vault';
 import { Cloud, Lock, Server, ShieldAlert, X } from 'lucide-vue-next';
 
 const sync = useSyncStore();
+const vaultStore = useVaultStore();
 const email = ref('');
 const password = ref('');
 const invite = ref('');
 const device = ref(sync.config.device_name || 'This device');
 const vaultName = ref('');
+const vaultMode = ref<'local' | 'import'>('local');
+const importVaultId = ref('');
 const passphrase = ref('');
 const accountMode = ref<'signin' | 'create'>('signin');
 const busy = ref(false);
@@ -19,7 +23,35 @@ const registrationNeedsInvite = computed(() => sync.serverConfig?.registration_m
 
 async function testServer() { busy.value = true; error.value = null; try { await sync.testServer(sync.config.server_url); } catch (e: any) { error.value = e?.message || String(e); } finally { busy.value = false; } }
 async function authenticate() { busy.value = true; error.value = null; try { if (accountMode.value === 'create') await sync.register(email.value, password.value, device.value, invite.value); else await sync.login(email.value, password.value, device.value); sync.setupStep = 'device'; } catch (e: any) { error.value = e?.message || String(e); } finally { busy.value = false; } }
-async function chooseVault() { busy.value = true; error.value = null; try { if (vaultName.value.trim()) await sync.createRemoteVault(vaultName.value.trim()); else if (sync.config.vault_id) { sync.config.vault_name = sync.remoteVaults.find((v) => v.id === sync.config.vault_id)?.name || ''; await sync.saveConfig(); } else await sync.linkCurrentLocalVault(); sync.setupStep = 'encryption'; } catch (e: any) { error.value = e?.message || String(e); } finally { busy.value = false; } }
+async function chooseVault() {
+  busy.value = true;
+  error.value = null;
+  try {
+    if (vaultMode.value === 'import') {
+      const remote = sync.remoteVaults.find((v) => v.id === importVaultId.value);
+      if (!remote) {
+        error.value = 'Select a cloud vault to import.';
+        return;
+      }
+      await vaultStore.createVault(remote.name);
+      sync.config.vault_id = remote.id;
+      sync.config.vault_name = remote.name;
+      await sync.saveConfig();
+    } else if (vaultName.value.trim()) {
+      await sync.createRemoteVault(vaultName.value.trim());
+    } else if (sync.config.vault_id) {
+      sync.config.vault_name = sync.remoteVaults.find((v) => v.id === sync.config.vault_id)?.name || '';
+      await sync.saveConfig();
+    } else {
+      await sync.linkCurrentLocalVault();
+    }
+    sync.setupStep = 'encryption';
+  } catch (e: any) {
+    error.value = e?.message || String(e);
+  } finally {
+    busy.value = false;
+  }
+}
 async function finish() { if (!passphrase.value.trim()) { error.value = 'Enter a passphrase to keep end-to-end encryption enabled.'; return; } busy.value = true; error.value = null; try { sync.config.e2ee_enabled = true; sync.config.e2ee_passphrase = passphrase.value; await sync.saveConfig(); await sync.syncNow(); sync.setupStep = 'done'; } catch (e: any) { error.value = e?.message || String(e); } finally { busy.value = false; } }
 </script>
 
@@ -51,9 +83,31 @@ async function finish() { if (!passphrase.value.trim()) { error.value = 'Enter a
 
           <div v-else-if="sync.setupStep === 'device'" class="space-y-4"><div><h3 class="text-base font-semibold">Name this device</h3><p class="mt-1 text-xs text-[var(--text-muted)]">This helps you recognize it when another device is syncing.</p></div><input v-model="device" class="w-full rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] px-3 py-2 text-sm" /><button class="w-full rounded-md bg-[var(--interactive-accent)] px-3 py-2 text-sm font-medium text-white" @click="sync.setupStep='vault'; sync.config.device_name=device">Continue</button></div>
 
-          <div v-else-if="sync.setupStep === 'vault'" class="space-y-4"><div><h3 class="text-base font-semibold">Sync this local vault</h3><p class="mt-1 text-xs leading-5 text-[var(--text-muted)]">Noty will use the vault you currently have open. If the server already has a vault with the same name, it will be linked; otherwise it will be created for your first upload.</p></div><select v-model="sync.config.vault_id" class="w-full rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] px-3 py-2 text-sm"><option value="">Use my current local vault</option><option v-for="v in sync.remoteVaults" :key="v.id" :value="v.id">{{ v.name }}</option></select><p v-if="sync.config.vault_id" class="text-xs text-[var(--text-muted)]">Selecting an existing remote vault will reconcile it with your local files.</p><button class="w-full rounded-md bg-[var(--interactive-accent)] px-3 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="busy" @click="chooseVault">Continue</button></div>
+          <div v-else-if="sync.setupStep === 'vault'" class="space-y-4">
+            <div>
+              <h3 class="text-base font-semibold">Choose a vault</h3>
+              <p class="mt-1 text-xs leading-5 text-[var(--text-muted)]">Sync your currently open local vault, or import an existing vault from the cloud into a new local vault.</p>
+            </div>
+            <div v-if="sync.remoteVaults.length > 0" class="flex gap-2 rounded-lg bg-[var(--background-secondary)] p-1 text-xs">
+              <button class="flex-1 rounded px-3 py-2" :class="vaultMode === 'local' ? 'bg-[var(--background-primary)] font-semibold' : 'text-[var(--text-muted)]'" @click="vaultMode = 'local'">Sync local vault</button>
+              <button class="flex-1 rounded px-3 py-2" :class="vaultMode === 'import' ? 'bg-[var(--background-primary)] font-semibold' : 'text-[var(--text-muted)]'" @click="vaultMode = 'import'; if (!importVaultId && sync.remoteVaults.length) importVaultId = sync.remoteVaults[0].id">Import from cloud</button>
+            </div>
+            <template v-if="vaultMode === 'import'">
+              <label class="block text-xs font-medium">Cloud vault to import
+                <select v-model="importVaultId" class="mt-1.5 w-full rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] px-3 py-2 text-sm">
+                  <option v-for="v in sync.remoteVaults" :key="v.id" :value="v.id">{{ v.name }}</option>
+                </select>
+              </label>
+              <p class="text-xs text-[var(--text-muted)]">Creates a new local vault and downloads your encrypted notes from the selected cloud vault.</p>
+            </template>
+            <template v-else>
+              <select v-model="sync.config.vault_id" class="w-full rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] px-3 py-2 text-sm"><option value="">Use my current local vault</option><option v-for="v in sync.remoteVaults" :key="v.id" :value="v.id">{{ v.name }}</option></select>
+              <p v-if="sync.config.vault_id" class="text-xs text-[var(--text-muted)]">Selecting an existing remote vault will reconcile it with your local files.</p>
+            </template>
+            <button class="w-full rounded-md bg-[var(--interactive-accent)] px-3 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="busy || (vaultMode === 'import' && !importVaultId)" @click="chooseVault">Continue</button>
+          </div>
 
-          <div v-else-if="sync.setupStep === 'encryption'" class="space-y-4"><div><h3 class="flex items-center gap-2 text-base font-semibold"><Lock class="h-4 w-4 text-emerald-400" />Protect and upload this vault</h3><p class="mt-1 text-xs leading-5 text-[var(--text-muted)]">End-to-end encryption is on by default. After you continue, Noty will upload the currently open vault to the selected remote vault.</p></div><div class="flex gap-3 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-xs leading-5 text-amber-100"><ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-300" /><span>If you lose this passphrase, your encrypted notes cannot be recovered. Store it somewhere safe.</span></div><input v-model="passphrase" type="password" placeholder="Vault passphrase" class="w-full rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] px-3 py-2 text-sm" /><button class="w-full rounded-md bg-[var(--interactive-accent)] px-3 py-2 text-sm font-medium text-white" :disabled="busy" @click="finish">{{ busy ? 'Uploading vault…' : 'Protect and upload' }}</button></div>
+          <div v-else-if="sync.setupStep === 'encryption'" class="space-y-4"><div><h3 class="flex items-center gap-2 text-base font-semibold"><Lock class="h-4 w-4 text-emerald-400" />{{ vaultMode === 'import' ? 'Unlock and download this vault' : 'Protect and upload this vault' }}</h3><p class="mt-1 text-xs leading-5 text-[var(--text-muted)]">{{ vaultMode === 'import' ? 'Enter your vault passphrase to decrypt and download your notes from the cloud.' : 'End-to-end encryption is on by default. After you continue, Noty will upload the currently open vault to the selected remote vault.' }}</p></div><div class="flex gap-3 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-xs leading-5 text-amber-100"><ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-300" /><span>If you lose this passphrase, your encrypted notes cannot be recovered. Store it somewhere safe.</span></div><input v-model="passphrase" type="password" placeholder="Vault passphrase" class="w-full rounded-md border border-[var(--background-modifier-border)] bg-[var(--background-secondary)] px-3 py-2 text-sm" /><button class="w-full rounded-md bg-[var(--interactive-accent)] px-3 py-2 text-sm font-medium text-white" :disabled="busy" @click="finish">{{ busy ? (vaultMode === 'import' ? 'Downloading vault…' : 'Uploading vault…') : (vaultMode === 'import' ? 'Unlock and download' : 'Protect and upload') }}</button></div>
 
           <div v-else class="space-y-4 py-4 text-center"><div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-400/10 text-emerald-300">✓</div><h3 class="text-base font-semibold">Sync is ready</h3><p class="text-xs leading-5 text-[var(--text-muted)]">Your local files are unchanged. Use “Sync now” when you want to upload and reconcile changes.</p><button class="w-full rounded-md bg-[var(--interactive-accent)] px-3 py-2 text-sm font-medium text-white" @click="sync.cancelSetup()">Done</button></div>
         </div>
