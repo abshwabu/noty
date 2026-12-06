@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { useVaultStore } from '../stores/vault';
+import { useSyncStore } from '../stores/sync';
 import { exportVaultToZip, importVaultFromZip, triggerFileDownload } from '../services/vaultStorage';
 import {
   FolderOpen,
@@ -13,14 +14,21 @@ import {
   Sparkles,
   Upload,
   Download,
+  CloudDownload,
 } from 'lucide-vue-next';
 
 const store = useVaultStore();
+const syncStore = useSyncStore();
 const folderInput = ref<HTMLInputElement | null>(null);
 
 const newVaultName = ref('');
 const isCreating = ref(false);
 const zipStatus = ref<string | null>(null);
+
+function handleImportFromServer() {
+  store.showVaultSwitcher = false;
+  syncStore.beginSetup();
+}
 
 async function handleZipUpload(e: Event) {
   const input = e.target as HTMLInputElement;
@@ -239,6 +247,17 @@ function formatDate(timestamp: number): string {
             </div>
             <input type="file" accept=".zip,application/zip" class="hidden" @change="handleZipUpload" />
           </label>
+
+          <button
+            @click="handleImportFromServer"
+            class="flex items-center gap-3 p-3 rounded-lg border border-[#3f3f46] bg-[#272730] hover:bg-[#2e2e3a] hover:border-purple-500/50 transition-colors text-xs text-zinc-200 text-left"
+          >
+            <CloudDownload class="w-4 h-4 text-purple-400 shrink-0" />
+            <div class="truncate">
+              <span class="font-semibold block">Import from Server</span>
+              <span class="text-[10px] text-zinc-400">Sign in and download a cloud vault</span>
+            </div>
+          </button>
 
           <button
             v-if="store.hasActiveVault"
