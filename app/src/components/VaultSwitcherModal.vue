@@ -27,7 +27,7 @@ const zipStatus = ref<string | null>(null);
 
 function handleImportFromServer() {
   store.showVaultSwitcher = false;
-  syncStore.beginSetup();
+  syncStore.beginSetup('import');
 }
 
 async function handleZipUpload(e: Event) {

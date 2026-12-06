@@ -43,6 +43,7 @@ export const useSyncStore = defineStore('sync', () => {
   const remoteVaults = ref<RemoteVault[]>([]);
   const autoSyncIntervalId = ref<number | null>(null);
   const setupOpen = ref(false);
+  const setupMode = ref<'default' | 'import'>('default');
   const setupStep = ref<'server' | 'account' | 'device' | 'vault' | 'encryption' | 'done'>('server');
   const serverConfig = ref<import('../types/sync').SyncServerConfig | null>(null);
   const setupError = ref<string | null>(null);
@@ -109,7 +110,9 @@ export const useSyncStore = defineStore('sync', () => {
       config.value.device_id = resp.device.id;
       config.value.device_name = resp.device.name;
 
-      await saveConfig();
+      if (setupMode.value !== 'import') {
+        await saveConfig();
+      }
       await fetchRemoteVaults();
       return resp;
     } catch (e: any) {
@@ -132,9 +135,10 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
-  function beginSetup() {
+  function beginSetup(mode: 'default' | 'import' = 'default') {
     setupError.value = null;
-    setupStep.value = config.value.server_url ? 'server' : 'server';
+    setupMode.value = mode;
+    setupStep.value = 'server';
     setupOpen.value = true;
   }
 
@@ -151,7 +155,9 @@ export const useSyncStore = defineStore('sync', () => {
     // device_id as a non-optional field and uses it for the OS-keystore key.
     config.value.device_id = resp.device?.id || resp.device_id || '';
     config.value.device_name = resp.device?.name || deviceName;
-    await saveConfig();
+    if (setupMode.value !== 'import') {
+      await saveConfig();
+    }
     await fetchRemoteVaults();
     return resp;
   }
@@ -220,7 +226,9 @@ export const useSyncStore = defineStore('sync', () => {
       });
       config.value.vault_id = v.id;
       config.value.vault_name = v.name;
-      await saveConfig();
+      if (setupMode.value !== 'import') {
+        await saveConfig();
+      }
       await fetchRemoteVaults();
       return v;
     } catch (e: any) {
@@ -365,6 +373,7 @@ export const useSyncStore = defineStore('sync', () => {
     setupAutoSyncTimer,
     triggerOnOpenSync,
     setupOpen,
+    setupMode,
     setupStep,
     serverConfig,
     setupError,

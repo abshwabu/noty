@@ -14,6 +14,7 @@ import Sidebar from './components/Sidebar.vue';
 import WorkspaceSplitView from './components/workspace/WorkspaceSplitView.vue';
 import StatusBar from './components/StatusBar.vue';
 import VaultSwitcherModal from './components/VaultSwitcherModal.vue';
+import SyncSetupModal from './components/settings/SyncSetupModal.vue';
 import TrashModal from './components/TrashModal.vue';
 import SettingsModal from './components/settings/SettingsModal.vue';
 import CommandPaletteModal from './components/CommandPaletteModal.vue';
@@ -180,6 +181,7 @@ onUnmounted(() => {
     <CommandPaletteModal v-if="commandStore.showCommandPalette" />
     <QuickSwitcherModal v-if="commandStore.showQuickSwitcher" />
     <VaultSwitcherModal v-if="vault.showVaultSwitcher" />
+    <SyncSetupModal v-if="syncStore.setupOpen" />
     <TrashModal v-if="vault.showTrashModal" />
     <SettingsModal v-if="settings.showSettingsModal" />
 
