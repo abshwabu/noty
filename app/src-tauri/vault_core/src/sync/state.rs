@@ -173,7 +173,7 @@ impl SyncStateStore {
         for r in rows.flatten() {
             match r.0.as_str() {
                 "server_url" => config.server_url = r.1,
-                // Legacy token rows are ignored. Tokens live in the OS keystore.
+                "token" => config.token = r.1,
                 "device_id" => config.device_id = r.1,
                 "device_name" => config.device_name = r.1,
                 "vault_id" => config.vault_id = r.1,
@@ -207,6 +207,7 @@ impl SyncStateStore {
 
         let pairs = [
             ("server_url", config.server_url.clone()),
+            ("token", config.token.clone()),
             ("device_id", config.device_id.clone()),
             ("device_name", config.device_name.clone()),
             ("vault_id", config.vault_id.clone()),

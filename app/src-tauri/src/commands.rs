@@ -386,9 +386,14 @@ pub struct SyncStatusResponse {
 pub async fn sync_get_config(state: State<'_, AppState>) -> Result<SyncConfig, String> {
     let engine = state.vault_manager.sync_engine()?;
     let mut config = engine.state().get_config()?;
-    if !config.device_id.is_empty() {
+    if config.token.is_empty() && !config.device_id.is_empty() {
         if let Ok(entry) = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)) {
-            config.token = entry.get_password().unwrap_or_default();
+            if let Ok(token) = entry.get_password() {
+                if !token.is_empty() {
+                    config.token = token.clone();
+                    engine.state().set_runtime_token(token);
+                }
+            }
         }
     }
     Ok(config)
@@ -399,11 +404,11 @@ pub async fn sync_save_config(config: SyncConfig, state: State<'_, AppState>) ->
     let engine = state.vault_manager.sync_engine()?;
     if !config.token.is_empty() { engine.state().set_runtime_token(config.token.clone()); }
     if !config.token.is_empty() && !config.device_id.is_empty() {
-        Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)).map_err(|e| e.to_string())?.set_password(&config.token).map_err(|e| e.to_string())?;
+        if let Ok(entry) = Entry::new("com.noty.app", &format!("sync-token-{}", config.device_id)) {
+            let _ = entry.set_password(&config.token);
+        }
     }
-    let mut persisted = config;
-    persisted.token.clear();
-    engine.state().save_config(&persisted)
+    engine.state().save_config(&config)
 }
 
 #[tauri::command]
@@ -417,14 +422,18 @@ pub async fn sync_login(
     device_name: String,
 ) -> Result<LoginResponse, String> {
     let response = SyncClient::login(&server_url, &username, &password, &device_name)?;
-    Entry::new("com.noty.app", &format!("sync-token-{}", response.device.id)).map_err(|e| e.to_string())?.set_password(&response.token).map_err(|e| e.to_string())?;
+    if let Ok(entry) = Entry::new("com.noty.app", &format!("sync-token-{}", response.device.id)) {
+        let _ = entry.set_password(&response.token);
+    }
     Ok(response)
 }
 
 #[tauri::command]
 pub async fn sync_register(server_url: String, email: String, password: String, device_name: String, invite_code: Option<String>) -> Result<LoginResponse, String> {
     let response = SyncClient::register(&server_url, &email, &password, &device_name, invite_code.as_deref())?;
-    Entry::new("com.noty.app", &format!("sync-token-{}", response.device.id)).map_err(|e| e.to_string())?.set_password(&response.token).map_err(|e| e.to_string())?;
+    if let Ok(entry) = Entry::new("com.noty.app", &format!("sync-token-{}", response.device.id)) {
+        let _ = entry.set_password(&response.token);
+    }
     Ok(response)
 }
 
