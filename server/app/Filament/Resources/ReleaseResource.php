@@ -23,7 +23,7 @@ class ReleaseResource extends Resource
             Forms\Components\Textarea::make('changelog')->rows(8)->columnSpanFull(),
             Forms\Components\TextInput::make('min_supported_version')->label('Minimum supported version'),
             Forms\Components\Select::make('file_source')->options(['upload' => 'Upload', 'external_url' => 'External URL'])->live()->default('upload')->required(),
-            Forms\Components\FileUpload::make('file_path')->disk('local')->directory('releases')->visible(fn (Forms\Get $get) => $get('file_source') === 'upload')->required(fn (Forms\Get $get) => $get('file_source') === 'upload'),
+            Forms\Components\FileUpload::make('file_path')->disk('local')->directory('releases')->maxSize(524288)->visible(fn (Forms\Get $get) => $get('file_source') === 'upload')->required(fn (Forms\Get $get) => $get('file_source') === 'upload'),
             Forms\Components\TextInput::make('external_url')->url()->visible(fn (Forms\Get $get) => $get('file_source') === 'external_url')->required(fn (Forms\Get $get) => $get('file_source') === 'external_url')->helperText('Use HTTPS. Large APKs can be hosted externally.'),
             Forms\Components\TextInput::make('sha256')->maxLength(64)->helperText('Upload files are computed automatically. External URLs should provide a SHA-256 checksum.'),
             Forms\Components\Toggle::make('is_published')->label('Published'),
